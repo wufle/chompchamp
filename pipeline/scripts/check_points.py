@@ -12,9 +12,15 @@ import rasterio
 import os
 from importlib.util import module_from_spec, spec_from_file_location
 
-spec = spec_from_file_location("build_metro", os.path.join(os.path.dirname(os.path.abspath(__file__)), "build_metro.py"))
-bm = module_from_spec(spec)
-spec.loader.exec_module(bm)
+
+def load(name):
+    spec = spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{name}.py"))
+    m = module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+bm, sec = load("build_metro"), load("sections")
 
 BANDS = [-12000, -1000, -500, -200, -100, -50, -30, -20, -10, -5, -2, 0, 2, 20, 9999]
 
@@ -29,6 +35,11 @@ def main():
     lat = t.f + (np.arange(a.shape[0]) + 0.5) * t.e
     for w, s, e, n in bm.BOXES:
         ok &= ~(((lon > w) & (lon < e))[None, :] & ((lat > s) & (lat < n))[:, None])
+    # Only where a chart section reaches (the grid runs a little past the state border).
+    inside = np.zeros_like(ok)
+    for w, s, e, n in (v["bbox"] for v in sec.SECTIONS.values()):
+        inside |= ((lon > w) & (lon < e))[None, :] & ((lat > s) & (lat < n))[:, None]
+    ok &= inside
     out = []
     for lo, hi in zip(BANDS, BANDS[1:]):
         rr, cc = np.nonzero(ok & (a >= lo) & (a < hi))

@@ -60,7 +60,7 @@ class MapLayers(private val prefs: SharedPreferences) {
         ),
         MapOverlay.CONTOURS to listOf(StyleLayer("contour", Kind.LINE, 0.8f)),
         MapOverlay.CONTOUR_LABELS to listOf(StyleLayer("contour-label", Kind.SYMBOL, 1f)),
-        MapOverlay.LAND to listOf(StyleLayer("land", Kind.FILL, 1f, queried = true)),
+        MapOverlay.LAND to listOf(StyleLayer("land", Kind.FILL, 1f, queried = true), StyleLayer("coast", Kind.LINE, 1f)),
         MapOverlay.HAZARDS to listOf(
             StyleLayer(Hazards.LAYER, Kind.SYMBOL, 1f),
             StyleLayer(Hazards.LABELS, Kind.SYMBOL, 1f),

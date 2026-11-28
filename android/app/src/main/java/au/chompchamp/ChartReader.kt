@@ -34,8 +34,11 @@ class ChartReader(private val file: File) {
         val raf: RandomAccessFile, val stamp: Pair<Long, Long>,
         val rootOff: Long, val rootLen: Int, val leafOff: Long, val dataOff: Long,
         val internal: Int, val tileComp: Int, val maxZoom: Int,
-        /** The chart has a "source" layer (0.17.12 on): no source feature at sea then means the 250 m grid. */
+        /** The chart has a "source" layer (0.17.12 on), or is a chart section (which may have no detailed area, so
+         *  no source layer): no source feature at sea then means the 250 m grid. Same as chartHasSource in the planner. */
         val hasSource: Boolean,
+        /** west, south, east, north from the header. */
+        val bounds: DoubleArray,
     )
 
     private var archive: Archive? = null
@@ -72,6 +75,13 @@ class ChartReader(private val file: File) {
         return Result(true, land = land, depth = depth, zones = hits("zones").map { it.props }.distinct(), source = source)
     }
 
+    /** Could the chart have anything at this place (inside the bounds in its header)? */
+    @Synchronized
+    fun covers(lat: Double, lon: Double): Boolean {
+        val b = open()?.bounds ?: return false
+        return lon >= b[0] - 1e-4 && lon <= b[2] + 1e-4 && lat >= b[1] - 1e-4 && lat <= b[3] + 1e-4
+    }
+
     /** Forget everything, e.g. after a new chart is imported. */
     @Synchronized
     fun reset() {
@@ -99,7 +109,10 @@ class ChartReader(private val file: File) {
                 String(unzip(b, h[97].toInt()), Charsets.UTF_8)
             }.getOrDefault("")
             Archive(raf, stamp, u64(8), u64(16).toInt(), u64(40), u64(56),
-                h[97].toInt(), h[98].toInt(), h[101].toInt(), Regex("\"id\"\\s*:\\s*\"source\"").containsMatchIn(meta))
+                h[97].toInt(), h[98].toInt(), h[101].toInt(),
+                Regex("\"id\"\\s*:\\s*\"source\"").containsMatchIn(meta) ||
+                    Regex("\"name\"\\s*:\\s*\"ChompChamp chart ").containsMatchIn(meta),
+                DoubleArray(4) { i -> i32(h, 102 + 4 * i) / 1e7 })
         }.getOrNull().also { archive = it }
     }
 
@@ -319,6 +332,31 @@ class ChartReader(private val file: File) {
 
     companion object {
         private val WANT = setOf("land", "depth", "zones", "source")
+
+        private fun i32(h: ByteArray, o: Int): Int {
+            var v = 0
+            for (i in 3 downTo 0) v = (v shl 8) or (h[o + i].toInt() and 0xff)
+            return v
+        }
+
+        /**
+         * The JSON metadata of a vector .pmtiles file (name, description, vector_layers...), or null if it isn't one.
+         * Chart sections are named "ChompChamp chart <section>" (ChartSet.sectionOf).
+         */
+        fun metadata(file: File): org.json.JSONObject? = runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val h = ByteArray(127)
+                raf.readFully(h)
+                if (String(h, 0, 7, Charsets.US_ASCII) != "PMTiles" || h[7].toInt() != 3 || h[99].toInt() != 1) return null
+                fun u64(o: Int): Long { var v = 0L; for (i in 7 downTo 0) v = (v shl 8) or (h[o + i].toLong() and 0xff); return v }
+                val b = ByteArray(u64(32).toInt()).also { raf.seek(u64(24)); raf.readFully(it) }
+                val text = when (h[97].toInt()) {
+                    2 -> GZIPInputStream(ByteArrayInputStream(b)).use { it.readBytes() }
+                    else -> b
+                }
+                org.json.JSONObject(String(text, Charsets.UTF_8))
+            }
+        }.getOrNull()
 
         /** Where a depth comes from outside the detailed areas. Same as in build_metro.py and the planner. */
         val NATIONAL_GRID: Map<String, Any?> = mapOf(

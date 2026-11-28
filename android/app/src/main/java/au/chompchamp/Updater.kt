@@ -31,7 +31,7 @@ class Updater(
     private val host: Host,
 ) {
     interface Host {
-        val chartFile: File
+        val charts: ChartSet
         val reliefFile: File
         /** Import a downloaded .pmtiles file (it works out chart or relief), then delete it. */
         fun importDownloaded(f: File, onDone: (Boolean) -> Unit)
@@ -41,11 +41,20 @@ class Updater(
     data class Release(val tag: String, val body: String, val page: String, val assets: List<Asset>) {
         val version get() = tag.removePrefix("v")
         val apk get() = assets.firstOrNull { it.name.endsWith(".apk") && !it.name.contains("tempkey") }
-        val chart get() = assets.firstOrNull { it.name == "wa.pmtiles" }
-        val relief get() = assets.firstOrNull { it.name == "wa-relief.pmtiles" }
+        /** Chart sections ("wa-south.pmtiles"; releases before sections had one "wa.pmtiles"). */
+        val charts get() = assets.filter { it.name.endsWith(".pmtiles") && it.name != RELIEF_ASSET }.sortedBy { it.name }
+        val relief get() = assets.firstOrNull { it.name == RELIEF_ASSET }
     }
 
-    private enum class Kind(val key: String) { APK("apk"), CHART("chart"), RELIEF("relief") }
+    /** What a download is: the app, the relief pack, or a chart section (key "chart:<section>"). */
+    private data class Kind(val key: String) {
+        val isApk get() = key == "apk"
+        companion object {
+            val APK = Kind("apk")
+            val RELIEF = Kind("relief")
+            fun chart(a: Asset) = Kind("chart:${section(a)}")
+        }
+    }
 
     private val dm = activity.getSystemService(DownloadManager::class.java)
     private val dir get() = File(activity.getExternalFilesDir(null), "updates")
@@ -98,8 +107,20 @@ class Updater(
         a == null || (f.exists() && (prefs.getLong("upd_got_${a.name}", -1) == a.id || f.length() == a.size))
 
     private fun appNewer(r: Release) = r.apk != null && newer(r.version, installedVersion)
-    private fun chartNewer(r: Release) = host.chartFile.exists().not() || !hasFile(r.chart, host.chartFile)
     private fun reliefNewer(r: Release) = host.reliefFile.exists() && !hasFile(r.relief, host.reliefFile)
+
+    private fun installed(a: Asset) = host.charts.file(section(a)).exists()
+    /**
+     * Tick a chart section to download? If installed: when it differs. If not: only for someone with no chart, or
+     * with only charts this release replaces (the older single "wa" chart, which its sections take over).
+     */
+    private fun chartWanted(r: Release, a: Asset): Boolean {
+        val id = section(a)
+        if (installed(a)) return !hasFile(a, host.charts.file(id))
+        val offered = r.charts.map { section(it) }.toSet()
+        return host.charts.sections().all { it.id !in offered && ChartSet.clash(it.id, id) }
+    }
+    private fun chartUpdate(r: Release) = r.charts.any { installed(it) && !hasFile(it, host.charts.file(section(it))) }
 
     /** Menu: check now and show the result. */
     fun checkNow() {
@@ -126,7 +147,7 @@ class Updater(
                 prefs.edit().putLong("upd_last_check", System.currentTimeMillis()).apply()
                 val what = listOfNotNull(
                     if (appNewer(r)) "app ${r.version}" else null,
-                    if (r.chart != null && chartNewer(r) && host.chartFile.exists()) "new chart" else null,
+                    if (chartUpdate(r)) "new chart" else null,
                 ).joinToString(" and ")
                 if (what.isNotEmpty()) onAvailable("Update available: $what") { show(r) }
             }
@@ -143,7 +164,14 @@ class Updater(
             newer(installedVersion, r.version) -> "App: you have $installedVersion, newer than the latest release."
             else -> "App: $installedVersion is up to date."
         }
-        r.chart?.let { lines += if (chartNewer(r)) "Chart: a different chart is available (${mb(it.size)})." else "Chart: up to date." }
+        for (a in r.charts) {
+            val t = ChartSet.title(section(a))
+            lines += when {
+                installed(a) && hasFile(a, host.charts.file(section(a))) -> "Chart $t: up to date."
+                installed(a) -> "Chart $t: a different chart is available (${mb(a.size)})."
+                else -> "Chart $t: not installed (${mb(a.size)})."
+            }
+        }
         r.relief?.let {
             lines += when {
                 !host.reliefFile.exists() -> "Reef relief pack: optional, not installed (${mb(it.size)})."
@@ -160,7 +188,7 @@ class Updater(
             .setNeutralButton("Release page") { _, _ ->
                 runCatching { activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(r.page))) }
             }
-        if (r.apk != null || r.chart != null || r.relief != null) b.setPositiveButton("Download…") { _, _ -> pick(r) }
+        if (r.apk != null || r.charts.isNotEmpty() || r.relief != null) b.setPositiveButton("Download…") { _, _ -> pick(r) }
         b.show()
     }
 
@@ -188,9 +216,10 @@ class Updater(
         val options = listOfNotNull(
             // Never offer an older app: Android would refuse it anyway.
             r.apk?.takeIf { appNewer(r) }?.let { Triple(Kind.APK, it, "App ${r.version} (${mb(it.size)})") to true },
-            r.chart?.let { Triple(Kind.CHART, it, "Chart (${mb(it.size)})") to chartNewer(r) },
             r.relief?.let { Triple(Kind.RELIEF, it, "Reef relief pack (${mb(it.size)})") to reliefNewer(r) },
-        )
+        ) + r.charts.map { a ->
+            Triple(Kind.chart(a), a, "Chart ${ChartSet.title(section(a))} (${mb(a.size)})") to chartWanted(r, a)
+        }
         val checked = options.map { it.second }.toBooleanArray()
         MaterialAlertDialogBuilder(activity)
             .setTitle("Download")
@@ -222,6 +251,9 @@ class Updater(
         prefs.edit().putString("upd_dl_${kind.key}", "$id|${a.name}|${a.id}").apply()
     }
 
+    /** Downloads under way, by kind: "upd_dl_<kind>" = "<download id>|<file name>|<asset id>". */
+    private fun pendingKinds() = prefs.all.keys.filter { it.startsWith("upd_dl_") }.map { Kind(it.removePrefix("upd_dl_")) }
+
     fun startPolling() {
         if (polling) return
         polling = true
@@ -237,7 +269,7 @@ class Updater(
         override fun run() {
             if (!polling) return
             var pending = false
-            for (kind in Kind.entries) {
+            for (kind in pendingKinds()) {
                 val v = prefs.getString("upd_dl_${kind.key}", null) ?: continue
                 val parts = v.split('|')
                 val id = parts[0].toLongOrNull() ?: continue
@@ -271,8 +303,8 @@ class Updater(
             Toast.makeText(activity, "Downloaded file is missing", Toast.LENGTH_LONG).show()
             return
         }
-        when (kind) {
-            Kind.APK -> {
+        when {
+            kind.isApk -> {
                 prefs.edit().putString("upd_apk", f.path).apply()
                 install()
             }
@@ -329,7 +361,7 @@ class Updater(
 
     /** On resume: finish downloads that completed while away, and an install waiting for permission. */
     fun resume() {
-        if (Kind.entries.any { prefs.contains("upd_dl_${it.key}") }) startPolling()
+        if (pendingKinds().isNotEmpty()) startPolling()
         if (prefs.getBoolean("upd_wait_permission", false) && activity.packageManager.canRequestPackageInstalls()) {
             install(fromResume = true)
         } else if (prefs.contains("upd_apk")) {
@@ -344,6 +376,9 @@ class Updater(
     }
 
     companion object {
+        private const val RELIEF_ASSET = "wa-relief.pmtiles"
+        /** The section a chart asset is: its file name without ".pmtiles" ("wa" for the older single chart). */
+        private fun section(a: Asset) = a.name.removeSuffix(".pmtiles")
         private const val PAGE = "https://github.com/wufle/chompchamp/releases/latest"
         private const val API = "https://api.github.com/repos/wufle/chompchamp/releases/latest"
     }

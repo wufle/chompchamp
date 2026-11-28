@@ -1,23 +1,32 @@
 #!/usr/bin/env python3
-"""High-detail charts for the areas in REGIONS, each replacing the 250 m chart inside its box:
+"""Detailed charts for the areas in REGIONS, each replacing the 250 m chart inside its box. Two kinds:
 
-  metro     Two Rocks to Preston Beach: the coast, Rottnest, Cockburn Sound, the Swan/Canning rivers,
-            Mandurah, the Dawesville Cut and the Peel-Harvey estuary
-  kalbarri  Kalbarri to Horrocks: the Murchison River entrance, Port Gregory and Horrocks
+  detail  about 10 m, around harbours and towns with WA DoT surveys (metro: Two Rocks to Preston Beach, with the
+          Swan/Canning rivers and the Peel-Harvey estuary; kalbarri; dongara; geraldton; abrolhos; jurien; lancelin;
+          geographe; augusta; albany; bremer; hopetoun; esperance)
+  shelf   about 25 m, the continental shelf between them: the west coast from the AusBathyTopo 30 m grid, and the
+          survey areas off Cape Leeuwin, Bremer Bay and Cape Arid. A shelf box leaves out the detail boxes inside it.
 
 Sources:
-  * WA Department of Transport 5 m composite grids (DOT-022) and point soundings
-    (DOT-021), CC BY 4.0. Heights are AHD (close to mean sea level).
+  * WA Department of Transport 5 m composite grids (DOT-022) and point soundings (DOT-021), CC BY 4.0.
+    Heights are AHD (close to mean sea level). Soundings are in the MGA zone of their area (49 to 51).
+  * AusSeabed survey grids (SURVEYS): Geoscience Australia and Australian Hydrographic Office multibeam, CC BY 4.0,
+    all to mean sea level (EGM2008 for Recherche). Where two overlap, the shallower wins. Every region uses all of
+    them, and the 30 m grid, where they reach.
+  * AusBathyTopo 30m (Perth) 2026, Geoscience Australia, CC BY 4.0 (28 to 34 S, west of 116 E). Its LiDAR and
+    multibeam cells count as survey; the rest of it is the base. Read a window at a time from the zip online.
   * OpenStreetMap coastline and river/harbour outlines, ODbL 1.0
-  * kalbarri only: AusBathyTopo 30m (Perth) 2026, Geoscience Australia, CC BY 4.0. Its LiDAR and multibeam
-    cells count as survey; the rest of it (south of 28 S) is the base. Read a window at a time from the zip online.
   * AusBathyTopo 250 m (already clipped to WA) where there is nothing better, sea only
 
 Depth is never made up for rivers and harbours: water with no soundings nearby is drawn as
 water but gets no depth band, so the app reports no depth there.
 
-Usage: build_metro.py BASE_DEM.tif WORKDIR [REGION]   (REGION: metro (default) or kalbarri)
-Outputs: <region>_depth / _contour / _land / _water .geojsonl
+Where a box meets the 250 m chart, depths fade into it so the two meet. Where it meets another box, both fade
+into the same reference surface (the 30 m or 250 m grid with the AusSeabed surveys on top), so they meet too.
+
+Usage: build_metro.py BASE_DEM.tif WORKDIR REGION     build_metro.py --list   (prints the region names)
+Outputs in WORKDIR/detail: <region>_depth / _contour / _source / _land / _water .geojsonl, and <region>_check.json
+(measured depths to compare with the finished chart: check_chart.mjs).
 """
 import json
 import os
@@ -33,6 +42,7 @@ import numpy as np
 import rasterio
 import rasterio.features
 import rasterio.windows
+from rasterio import Affine
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from rasterio.warp import Resampling, reproject, transform as warp_xy
@@ -44,31 +54,126 @@ from shapely.ops import linemerge, polygonize, unary_union
 
 ABT30 = ("/vsizip//vsicurl/https://files.ausseabed.gov.au/survey/AusBathyTopo_Perth_2026_30m.zip/"
          "AusBathyTopo_Perth_2026_30m/AusBathyTopo_Perth_2026_30m_MSL_{}.tif")
+AUSSEABED = "https://files.ausseabed.gov.au/survey"
+CANYONS = (f"{AUSSEABED}/BremerLeeuwinAndPerthCanyons-Bathymetry-2m-64m-2020.zip",
+           "Bremer_Leeuwin_and_Perth_Canyons_Bathymetry_{}_2020_2m_-_64m_MSL_cog.tif",
+           "Bremer, Leeuwin and Perth canyons survey 2020 (RV Falkor and Geoscience Australia, multibeam, {})")
+# AusSeabed survey grids: (zip, GeoTIFF in it, label for the source layer). All CC BY 4.0, multibeam, mean sea level.
+# Checked against the overlapping grids (median difference): Geographe matches the DoT grids it includes (0.0 m) and
+# the 30 m grid (0.1 m); Cape Leeuwin matches the 30 m grid (0.0 m); South-west Corner is 0.3 m shallower than both;
+# Recherche is 0.1 to 0.5 m deeper than the DoT grid at Esperance harbour (few cells, a dredged area).
+SURVEYS = {
+    "geographe": (f"{AUSSEABED}/Geographe_Marine_Park_Bathymetry_2018_5m.zip", "Geographe_Marine_Park_Bathymetry_2018_5m_cog.tif",
+                  "Geographe Marine Park 5 m grid 2018 (Geoscience Australia, multibeam and LiDAR)"),
+    "swcorner": (f"{AUSSEABED}/SouthWestCornerMarinePark-Bathymetry-5m-2021.zip", "Southwest_Corner_Marine_Park_Bathymetry_2021_5m_MSL_cog.tif",
+                 "South-west Corner Marine Park survey 2020-21 (Geoscience Australia, multibeam, 5 m)"),
+    "leeuwin": (f"{AUSSEABED}/CapeLeeuwinWA-HIPP-SI-1031-Bathymetry-30m-2022.zip", "SI1031_20220015S_CapeLeeuwinWA_30m_epsg4326_MSL_20231220.tiff",
+                "Cape Leeuwin hydrographic survey 2022-23 for the Australian Hydrographic Office (multibeam, 30 m)"),
+    "rech03": (f"{AUSSEABED}/RechercheArchipelago-Bathymetry-2m-2003.zip", "Recherche_Archipelago_Bathymetry_2003_2m_MSL_cog.tif",
+               "Recherche Archipelago survey 2003 (Geoscience Australia and Curtin University, multibeam, 2 m)"),
+    "rech05": (f"{AUSSEABED}/RechercheArchipelago-2m-2005.zip", "Recherche_Archipelago_Bathymetry_2005_2m_MSL_cog.tif",
+               "Recherche Archipelago survey 2005 (Geoscience Australia and Curtin University, multibeam, 2 m)"),
+    # The zip's other copy (AHO_SI1054_30m_MSL_WGS84.tiff) is labelled Web Mercator by mistake and lands in France.
+    "pasley": (f"{AUSSEABED}/CapePasleyToPollockReef-Bathymetry-HIPP-SI-1054-30m-2025.zip",
+               "CapePasleytoPollockReef_SI1054_epsg3857_Bathymetry_SI51_Depth_30m_2025_cog.tiff",
+               "Cape Pasley to Pollock Reef hydrographic survey 2025 for the Australian Hydrographic Office (multibeam, 30 m)"),
+    **{f"canyons{n}": (CANYONS[0], CANYONS[1].format(f"{res}_{n}"), CANYONS[2].format(res.replace("m", " m")))
+       for n, res in ((1, "3m"), (2, "64m"), (3, "7m"), (5, "64m"), (6, "11m"), (9, "2m"))},
+}
 REGIONS = {
+    # ---- detail: about 10 m, around the DoT surveys ----
     "metro": dict(
         bbox=(115.40, -32.90, 116.02, -31.42),
         rasters=["TwoRocks", "OceanReef", "Rottnest", "Warnbro", "CockburnSound", "Perth", "Dawesville", "Yalgorup"],
-        points=["SC", "CS", "FR", "WB", "MH", "DV"],   # MH: Mandurah; DV: Dawesville and Peel Inlet
-        sea_gap_m=80, abt30=False),
+        # MH: Mandurah; DV: Dawesville and Peel Inlet; HL Hillarys; NR off Scarborough; UR Quinns Rocks, Mindarie;
+        # TR Two Rocks; SE Guilderton (most of it is in the lancelin box). A file only adds the soundings inside the box.
+        points=["SC", "CS", "FR", "WB", "MH", "DV", "HL", "NR", "UR", "TR", "SE"], sea_gap_m=80),
     # The 30 m grid stops at 28 S, so north of that (Kalbarri itself) only the river entrance and a few
     # offshore soundings beat the 250 m grid. Sounding lines along the coast to the south are ~500 m apart.
     "kalbarri": dict(
-        bbox=(113.95, -28.45, 114.55, -27.60),
+        bbox=(114.05, -28.45, 114.55, -27.60),
         rasters=["Kalbarri"],
         points=["KL", "PG"],                            # KL: Kalbarri; PG: Port Gregory, Horrocks, Bowes
-        sea_gap_m=1200, abt30=True),
+        sea_gap_m=1200),
     # Cliff Head to Seven Mile Beach. Airborne LiDAR covers almost all of the nearshore here and agrees with the
     # DoT soundings (1991-2011) to about 0.5 m, so it wins over depths interpolated between sounding lines.
     "dongara": dict(
         bbox=(114.72, -29.60, 115.05, -29.05),
         rasters=["PortDenison"],
-        points=["PD"],                                  # PD: Port Denison and Dongara
-        sea_gap_m=1200, abt30=True, lidar_first=True),
+        points=["PD", "FP", "GN"],                      # PD: Port Denison and Dongara; FP: south to Cliff Head
+        sea_gap_m=1200, lidar_first=True),
+    "abrolhos": dict(                                   # Houtman Abrolhos: Wallabi, Easter and Pelsaert groups
+        bbox=(113.45, -29.10, 114.05, -28.20), rasters=[], points=["AB"], sea_gap_m=1200, lidar_first=True),
+    "geraldton": dict(                                  # Horrocks to Flat Rock, with Champion Bay
+        bbox=(114.30, -29.05, 114.95, -28.45), rasters=["Geraldton"], points=["GN", "PG"],
+        sea_gap_m=1200, lidar_first=True),
+    "jurien": dict(                                     # Leeman, Green Head, Jurien Bay, Cervantes
+        bbox=(114.80, -31.00, 115.40, -29.80), rasters=["Jurien", "Lancelin"], points=["LM", "GH", "JU", "CE", "LA"],
+        sea_gap_m=1200, lidar_first=True),
+    "lancelin": dict(                                   # Lancelin, Ledge Point, Seabird, Guilderton
+        bbox=(115.15, -31.42, 115.65, -31.00), rasters=["Lancelin"], points=["LA", "LP", "SE"],
+        sea_gap_m=1200, lidar_first=True),
+    "geographe": dict(                                  # Preston Beach to Cape Naturaliste: Bunbury, Geographe Bay
+        bbox=(114.90, -33.70, 115.80, -32.90),
+        rasters=["Yalgorup", "Binningup", "Bunbury", "Capel", "Busselton", "Naturaliste"],
+        points=["BU", "BS"], sea_gap_m=400),
+    "augusta": dict(                                    # Hamelin Bay, Cape Leeuwin, Augusta, Flinders Bay, Hardy Inlet
+        bbox=(114.95, -34.50, 115.50, -33.95), rasters=["Augusta"], points=["AU"], sea_gap_m=1200),
+    # South of 34 S there is no 30 m grid: the AusSeabed surveys and soundings over the 250 m grid.
+    "albany": dict(                                     # Walpole, Peaceful Bay, Denmark, Albany, King George Sound
+        bbox=(116.55, -35.20, 118.35, -34.82), rasters=["Albany"], points=["WL", "PB", "DM", "AL"], sea_gap_m=1200),
+    "bremer": dict(
+        bbox=(119.25, -34.75, 119.80, -34.30), rasters=[], points=["BB"], sea_gap_m=1200),
+    "hopetoun": dict(
+        bbox=(120.00, -34.15, 120.35, -33.88), rasters=[], points=["HT"], sea_gap_m=1200),
+    "esperance": dict(                                  # Esperance Bay and the inner Recherche Archipelago
+        bbox=(121.75, -34.15, 122.70, -33.78), rasters=["Esperance"], points=["ES"], sea_gap_m=1200),
+    # ---- shelf: about 25 m, out past the shelf edge ----
+    "shelf_north": dict(bbox=(113.30, -29.80, 115.10, -28.00), shelf=True),
+    "shelf_central": dict(bbox=(114.10, -31.42, 115.70, -29.80), shelf=True),
+    "shelf_south": dict(bbox=(114.50, -34.00, 115.80, -31.42), shelf=True),
+    "shelf_leeuwin": dict(bbox=(114.40, -35.20, 115.60, -34.00), shelf=True),
+    "shelf_bremer": dict(bbox=(118.10, -35.70, 120.40, -34.50), shelf=True),
+    "shelf_arid": dict(bbox=(123.20, -34.65, 123.75, -33.85), shelf=True),
 }
-METRO_BBOX = REGIONS["metro"]["bbox"]
+ABT30_BBOX = (110.0, -34.0, 116.0, -28.0)
+for _r in REGIONS.values():
+    _r.setdefault("rasters", []); _r.setdefault("points", [])
+    _r.setdefault("sea_gap_m", 1200); _r.setdefault("shelf", False)
+    # About 25 m or 10 m. Every box edge (a multiple of 0.01 degree) falls on a cell edge, so neighbouring boxes
+    # sample the shared grids at the same places and meet without a step.
+    _r.setdefault("res", 0.00025 if _r["shelf"] else 0.0001)
+    # Every region uses every AusSeabed survey and the 30 m grid where they reach: where two boxes meet, both then
+    # fade into the same surface.
+    _w, _s, _e, _n = _r["bbox"]
+    _r["surveys"] = list(SURVEYS)
+    _r["abt30"] = _w < ABT30_BBOX[2] and _e > ABT30_BBOX[0] and _s < ABT30_BBOX[3] and _n + 0.004 > ABT30_BBOX[1]
 BOXES = [r["bbox"] for r in REGIONS.values()]
+DETAIL_BOXES = [r["bbox"] for r in REGIONS.values() if not r["shelf"]]
+
+
+def own_area(name):
+    """The part of the region's box it writes: a shelf box leaves out the detail boxes inside it."""
+    area = box(*REGIONS[name]["bbox"])
+    if REGIONS[name]["shelf"]:
+        area = area.difference(unary_union([box(*b) for b in DETAIL_BOXES]))
+    return area
+
+
+def _check_boxes():
+    """Boxes of the same kind must not overlap, or both would draw there."""
+    for kind in (True, False):
+        bs = [(k, box(*r["bbox"])) for k, r in REGIONS.items() if r["shelf"] == kind]
+        for i, (a, ga) in enumerate(bs):
+            for b, gb in bs[i + 1:]:
+                if ga.intersection(gb).area > 1e-9:
+                    raise SystemExit(f"regions {a} and {b} overlap")
+
+
+_check_boxes()
 PAD = 0.004           # build slightly larger, then clip to the box
-RES = 0.0001          # about 10 m
+EDGE_OUT_M = 1500     # fade into the 250 m chart over this distance at the edge of the detailed areas
+EDGE_NB_M = 500       # and into the shared reference surface where two boxes meet
 S3 = "https://s3-ap-southeast-2.amazonaws.com/transport.wa/Bathymetry"
 MAX_GAP_M = 80        # no depth further than this from a real sounding in rivers and harbours
 OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
@@ -76,9 +181,12 @@ OVERPASS = ["https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm
 UA = {"User-Agent": "chompchamp-pipeline/0.1"}
 
 # dmin/dmax bands and contour levels (metres). FINE contours only appear when zoomed in.
-BANDS = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000]
-LINES = [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 250, 300, 400, 500, 750]
+# The last band runs to 12000 like the 250 m chart's (the shelf boxes reach the abyss), or deep water would be blank.
+BANDS = [0, 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 300, 500, 1000, 12000]
+LINES = [2, 5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100, 150, 200, 250, 300, 400, 500, 750, 1000, 1500, 2000, 3000, 4000, 5000]
 FINE = [1, 3, 4, 6, 8, 12, 18]
+# Every 5 m over the fishing grounds of the shelf, where reef lumps and drop-offs are a few metres high: zoomed in only.
+MID = [35, 45, 55, 65, 70, 75, 85, 90, 95]
 
 
 def log(*a):
@@ -221,20 +329,30 @@ def osm_shapes(elements, frame):
 
 AREAS = {"SC": "Swan and Canning rivers", "CS": "Cockburn Sound", "FR": "Fremantle", "WB": "Warnbro Sound",
          "MH": "Mandurah", "DV": "Dawesville and Peel Inlet", "KL": "Kalbarri", "PG": "Port Gregory area",
-         "RT": "Rottnest", "RK": "Rockingham", "JB": "Jervoise Bay", "PD": "Port Denison and Dongara"}
-METHODS = {"Single": "single beam", "Multi": "multibeam", "DigiSingle": "single beam, digitised from paper charts"}
+         "RT": "Rottnest", "RK": "Rockingham", "JB": "Jervoise Bay", "PD": "Port Denison and Dongara",
+         # Codes named after the places closest to their soundings.
+         "HL": "Hillarys", "NR": "off Scarborough", "UR": "Quinns Rocks", "MK": "Mindarie", "TR": "Two Rocks",
+         "SE": "Guilderton and Seabird", "LP": "Ledge Point", "LA": "Lancelin", "CE": "Cervantes", "JU": "Jurien Bay",
+         "GH": "Green Head", "LM": "Leeman", "FP": "south of Port Denison", "GN": "Geraldton", "AB": "Houtman Abrolhos",
+         "BU": "Bunbury", "AS": "Australind", "BS": "Busselton", "AU": "Augusta", "PB": "Peaceful Bay", "WL": "Walpole",
+         "DM": "Denmark", "AL": "Albany", "AE": "Albany, Emu Point", "BB": "Bremer Bay", "HT": "Hopetoun", "ES": "Esperance"}
+SUBS = {"Cliff": "Cliff Head", "Emu": "Emu Point", "African": "African Reef", "Champion": "Champion Bay",
+        "Drummond": "Drummond Cove", "Flatrock": "Flat Rock", "Easter": "Easter Group", "North": "North Island",
+        "Wallabi": "Wallabi Group", "Coalmine": "Coalmine Beach", "Lead Lines": "lead lines"}
+METHODS = {"Single": "single beam", "Multi": "multibeam", "DigiSingle": "single beam, digitised from paper charts",
+           "Hand": "hand lead line"}
 
 
 def sounding_source(name, zip_code):
     """("WA DoT soundings, Rottnest, Geordie 1982 (single beam)", accuracy 1-3) from a DoT point file name.
     Codes we can't be sure of take the area of the zip they came in; technical suffixes (33khz, CR) are dropped."""
-    m = re.match(r"([A-Z]{2})(\d{4})\d{4}_?(\w*?)_(Single|Multi|DigiSingle)\.txt$", os.path.basename(name))
+    m = re.match(r"([A-Z]{2})(\d{4})\d{4}_?(\w*?)_(Single|Multi|DigiSingle|Hand)\.txt$", os.path.basename(name))
     code, year, sub, method = m.groups()
     area = AREAS.get(code) or AREAS.get(zip_code, zip_code)
     sub = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", sub)
     if len(sub) > 3 and sub.replace(" ", "").isalpha() and sub not in ("Chart", "White"):
-        area = f"{area}, {sub}"
-    acc = 3 if method == "DigiSingle" else 1 if int(year) >= 2000 else 2
+        area = f"{area}, {SUBS.get(sub, sub)}"
+    acc = 3 if method in ("DigiSingle", "Hand") else 1 if int(year) >= 2000 else 2
     return f"WA DoT soundings, {area} {year} ({METHODS[method]})", acc
 
 
@@ -248,13 +366,32 @@ def read_points(path, T, shape, add_source):
         zf = zipfile.ZipFile(z)
         zcode = os.path.basename(z)[:2]
         for n in zf.namelist():
-            m = re.match(r"[A-Z]{2}(\d{8})\w*_(Single|Multi|DigiSingle)\.txt$", os.path.basename(n))
+            m = re.match(r"[A-Z]{2}(\d{8})\w*_(Single|Multi|DigiSingle|Hand)\.txt$", os.path.basename(n))
             if m:
                 files.append((m.group(1), zf, n, zcode))
+
+    def cells(lon, lat):
+        c = ((np.asarray(lon) - T.c) / T.a).astype(int)
+        r = ((np.asarray(lat) - T.f) / T.e).astype(int)
+        return r, c, (c >= 0) & (r >= 0) & (c < shape[1]) & (r < shape[0])
+
+    # An older survey only fills gaps more than about 40 m from a newer one (in cells).
+    margin = max(1, round(4 * 0.0001 / T.a))
     for date, zf, n, zcode in sorted(files, key=lambda f: f[0], reverse=True):
         with zf.open(n) as fh:
             raw = fh.read().replace(b",", b" ")
-        vals = np.array(raw.split(), dtype="float64")
+        try:
+            vals = np.array(raw.split(), dtype="float64")
+        except ValueError:   # a text header: keep the lines that are three numbers
+            rows_ = []
+            for line in raw.splitlines():
+                t = line.split()
+                if len(t) == 3:
+                    try:
+                        rows_.append([float(a) for a in t])
+                    except ValueError:
+                        pass
+            vals = np.array(rows_, "float64").ravel()
         if len(vals) < 3 or len(vals) % 3:
             log("  skip", n, len(vals))
             continue
@@ -264,10 +401,17 @@ def read_points(path, T, shape, add_source):
             p = p[p[:, 2] > -25]
         if not len(p):
             continue
-        lon, lat = warp_xy("EPSG:28350", "EPSG:4326", p[:, 0], p[:, 1])
-        c = ((np.asarray(lon) - T.c) / T.a).astype(int)
-        r = ((np.asarray(lat) - T.f) / T.e).astype(int)
-        ok = (c >= 0) & (r >= 0) & (c < shape[1]) & (r < shape[0])
+        # Each file is in the MGA zone of its area (49 Abrolhos, 50, 51 Esperance and Hopetoun): take the one
+        # that puts a sample of its points inside this grid.
+        sample = p[:: max(1, len(p) // 500)]
+        best = (0, 50)
+        for zone in (50, 49, 51):
+            lo_, la_ = warp_xy(f"EPSG:283{zone}", "EPSG:4326", sample[:, 0], sample[:, 1])
+            best = max(best, (int(cells(lo_, la_)[2].sum()), zone))
+        if best[0] == 0:
+            continue
+        lon, lat = warp_xy(f"EPSG:283{best[1]}", "EPSG:4326", p[:, 0], p[:, 1])
+        r, c, ok = cells(lon, lat)
         if not ok.any():
             continue
         r, c, z = r[ok], c[ok], p[ok, 2].astype("float32")
@@ -275,12 +419,12 @@ def read_points(path, T, shape, add_source):
         sub = grid[r0:r1, c0:c1]
         new = np.full(sub.shape, -np.inf, "float32")
         np.maximum.at(new, (r - r0, c - c0), z)
-        near_newer = ndimage.binary_dilation(np.isfinite(sub), iterations=4)
+        near_newer = ndimage.binary_dilation(np.isfinite(sub), iterations=margin)
         use = np.isfinite(new) & ~near_newer
         sub[use] = new[use]
         if use.any():
             ids[r0:r1, c0:c1][use] = add_source(*sounding_source(n, zcode))
-        log(f"  {n}: {len(p)} soundings, {int(use.sum())} cells used")
+        log(f"  {n}: {len(p)} soundings (MGA zone {best[1]}), {int(use.sum())} cells used")
     return grid, ids
 
 
@@ -291,12 +435,15 @@ def read_abt30(raw, bbox, T, shape):
     w, s, e, n = bbox
     out = []
     for kind, rs in (("cog", Resampling.bilinear), ("tid", Resampling.nearest)):
-        cache = os.path.join(raw, f"abt30_{kind}.tif")
+        cache = os.path.join(raw, f"abt30v2_{kind}_{w}_{s}_{e}_{n}.tif")   # a new box gets a new window
         if not os.path.exists(cache):
             for attempt in range(4):
                 try:
                     with rasterio.open(ABT30.format(kind)) as src:
+                        # Whole pixels: a fractional window is read rounded but keeps its fractional georeferencing,
+                        # which shifts the grid by up to a cell, differently in each box.
                         win = rasterio.windows.from_bounds(w - 0.02, s - 0.02, e + 0.02, n + 0.02, transform=src.transform)
+                        win = win.round_offsets(op="floor").round_lengths(op="ceil")
                         win = win.intersection(rasterio.windows.Window(0, 0, src.width, src.height))
                         a = src.read(1, window=win)
                         prof = dict(driver="GTiff", width=a.shape[1], height=a.shape[0], count=1, dtype=a.dtype,
@@ -323,8 +470,49 @@ def read_abt30(raw, bbox, T, shape):
     return z, real, tid
 
 
+def read_surveys(names, cache, T, shape):
+    """The AusSeabed grids in names on our grid, the shallower where two overlap: (depth, index into names + 1).
+    Finer grids are resampled to the shallowest value in each of our cells, like the DoT grids."""
+    z = np.full(shape, np.nan, "float32")
+    which = np.zeros(shape, "uint8")
+    x0, y1 = T.c, T.f
+    x1, y0 = x0 + T.a * shape[1], y1 + T.e * shape[0]
+    for i, name in enumerate(names, 1):
+        url, member, label = SURVEYS[name]
+        tif = os.path.join(cache, member)
+        if not os.path.exists(tif):
+            # Read from a plain file: random reads inside a compressed zip member are slow.
+            zpath = download(url, os.path.join(cache, os.path.basename(url)))
+            with zipfile.ZipFile(zpath) as zf, zf.open(member) as src, open(tif + ".part", "wb") as dst:
+                while chunk := src.read(1 << 22):
+                    dst.write(chunk)
+            os.replace(tif + ".part", tif)
+        tmp = np.full(shape, np.nan, "float32")
+        with rasterio.open(tif) as src:
+            w, s, e, n = rasterio.warp.transform_bounds(src.crs, "EPSG:4326", *src.bounds)
+            if e < x0 or w > x1 or n < y0 or s > y1:
+                continue
+            src_m = src.res[0] * (111000 if src.crs.is_geographic else 1)
+            fine = src_m < T.a * 111000 * 0.75
+            reproject(rasterio.band(src, 1), tmp, dst_transform=T, dst_crs="EPSG:4326", src_nodata=src.nodata,
+                      dst_nodata=np.nan, resampling=Resampling.max if fine else Resampling.bilinear)
+        tmp[(np.abs(tmp) > 1e30) | (tmp < -12000)] = np.nan
+        use = np.isfinite(tmp) & ~(z >= tmp)
+        z[use] = tmp[use]
+        which[use] = i
+        log(f"  survey {name}: {np.isfinite(tmp).mean():.2%} of the box")
+    return z, which
+
+
+def coast_lines(land, area):
+    """The coastline and river banks: land's edges inside area, without the straight edges where it was cut at the
+    box (drawn as a line, those would show every box on the map)."""
+    edge = area.boundary.buffer(1e-6)
+    lines = shapely.get_parts(shapely.line_merge(shapely.intersection(land.boundary, area).difference(edge)))
+    return [ln for ln in lines if ln.length > 0]
+
+
 NEAR = [100, 250, 500, 1000, 2000, 5000]   # metres to the nearest measured depth, rounded up to these
-F = 5                                          # source cells are F x F depth cells (about 50 m)
 
 
 def source_layer(sources, sid, from_survey, water_m, river_m, valid, abt_have, abt30, T, shape, lat):
@@ -332,6 +520,8 @@ def source_layer(sources, sid, from_survey, water_m, river_m, valid, abt_have, a
     4 rough: background grid; 0: no depth), near (metres to the nearest measured depth, rounded up to NEAR).
     Outside the detailed boxes there is no source layer: readers take a chart that has one anywhere to mean the
     250 m grid there (ChartReader.NATIONAL_GRID in the app, NATIONAL_GRID in the planner)."""
+    res = T.a
+    F = max(1, round(0.0005 / res))   # source cells are F x F depth cells (about 50 m)
     R, C = shape[0] // F * F, shape[1] // F * F
     blk = lambda a, how: getattr(a[:R, :C].reshape(R // F, F, C // F, F), how)((1, 3))
     meas = blk(sid > 0, "any")
@@ -339,7 +529,7 @@ def source_layer(sources, sid, from_survey, water_m, river_m, valid, abt_have, a
     water = blk(water_m, "mean") > 0.5
     unknown = water & (blk(river_m & ~valid, "mean") > 0.5)
     survey = blk(from_survey, "mean") > 0.5
-    cm = (RES * F * 111320 * np.cos(np.radians(lat)), RES * F * 110900)
+    cm = (res * F * 111320 * np.cos(np.radians(lat)), res * F * 110900)
     if meas.any():
         dist, (ir, ic) = ndimage.distance_transform_edt(~meas, sampling=(cm[1], cm[0]), return_indices=True)
         near_id = ids[ir, ic]
@@ -371,27 +561,60 @@ def source_layer(sources, sid, from_survey, water_m, river_m, valid, abt_have, a
         p = {"src": "No depth survey here" if i == 0 else sources[i][0], "acc": a if i else 0}
         if b >= 0:
             p["near"] = NEAR[b]
-        g = shapely.geometry.shape(geom).simplify(RES * 0.5)
+        g = shapely.geometry.shape(geom).simplify(res * 0.5)
         if not g.is_empty:
             # Only the most detailed tiles: that is all the app and planner read depths from.
             yield g, p, {"minzoom": 14}
 
 
-def main():
-    base_path, work = sys.argv[1:3]
-    region = sys.argv[3] if len(sys.argv) > 3 else "metro"
-    cfg = REGIONS[region]
-    raw = os.path.join(work, f"{region}_raw")
-    os.makedirs(raw, exist_ok=True)
-    w, s, e, n = cfg["bbox"]
-    clip = box(*cfg["bbox"])
-    frame = box(w - PAD, s - PAD, e + PAD, n + PAD)
-    cols, rows = round((e - w + 2 * PAD) / RES), round((n - s + 2 * PAD) / RES)
-    T = from_origin(w - PAD, n + PAD, RES, RES)
-    shape = (rows, cols)
-    log("grid", shape)
+def edge_weights(region, T, shape, lat):
+    """(k_out, k_nb): 0 at the edge of the box, rising to 1 inside. k_out where the box meets the 250 m chart
+    (no box beyond it), over EDGE_OUT_M; k_nb where it meets another box, over EDGE_NB_M."""
+    res = T.a
+    f = max(1, round(0.001 / res))            # blocks of about 100 m
+    Rb, Cb = -(-shape[0] // f), -(-shape[1] // f)
+    Tb = T * Affine.scale(f, f)
+    covered = rasterize([box(*b) for b in BOXES], (Rb, Cb), transform=Tb, dtype="uint8").astype(bool)
+    own = rasterize([own_area(region)], (Rb, Cb), transform=Tb, dtype="uint8").astype(bool)
+    samp = (res * f * 110900, res * f * 111320 * np.cos(np.radians(lat)))
 
-    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, "osm.json"), cfg["bbox"]), frame)
+    def ramp(beyond, width):
+        if not beyond.any():
+            return np.ones((Rb, Cb), "float32")
+        d = ndimage.distance_transform_edt(~beyond, sampling=samp)
+        return np.clip((d - max(samp)) / width, 0, 1).astype("float32")
+
+    def up(a):
+        return a if f == 1 else ndimage.zoom(a, f, order=1, grid_mode=True, mode="nearest")[:shape[0], :shape[1]]
+
+    k_out, k_nb = ramp(~covered, EDGE_OUT_M), ramp(covered & ~own, EDGE_NB_M)
+    log(f"edges: next to the 250 m chart {(k_out < 1).mean():.1%}, next to another box {(k_nb < 1).mean():.1%}")
+    return up(k_out), up(k_nb)
+
+
+CHECK_BANDS = [-12000, -1000, -500, -200, -100, -50, -30, -20, -10, -5, -2, 0]
+
+
+def main():
+    base_path, work, region = sys.argv[1:4]
+    cfg = REGIONS[region]
+    res = cfg["res"]
+    raw = os.path.join(work, f"{region}_raw")         # this region's own downloads (OSM, 30 m grid window)
+    dot = os.path.join(work, "dot")                    # DoT files and AusSeabed surveys, shared by the regions
+    surveys_dir = os.path.join(work, "surveys")
+    out_dir = os.path.join(work, "detail")
+    for d in (raw, dot, surveys_dir, out_dir):
+        os.makedirs(d, exist_ok=True)
+    w, s, e, n = cfg["bbox"]
+    clip = own_area(region)
+    frame = box(w - PAD, s - PAD, e + PAD, n + PAD)
+    cols, rows = round((e - w + 2 * PAD) / res), round((n - s + 2 * PAD) / res)
+    T = from_origin(w - PAD, n + PAD, res, res)
+    shape = (rows, cols)
+    lat = (s + n) / 2
+    log(region, "grid", shape, f"{res * 111000:.0f} m")
+
+    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, f"osm_{w}_{s}_{e}_{n}.json"), cfg["bbox"]), frame)
     land_m = rasterize([land], shape, transform=T, dtype="uint8").astype(bool)
     river_m = rasterize([inland], shape, transform=T, dtype="uint8").astype(bool) if not inland.is_empty \
         else np.zeros(shape, bool)
@@ -404,32 +627,47 @@ def main():
     def add_source(label, acc):
         if (label, acc) not in sources:
             sources.append((label, acc))
+        if len(sources) > 255:
+            raise SystemExit(f"{region}: more than 255 depth sources")
         return sources.index((label, acc))
     sid = np.zeros(shape, "uint8")   # measured cells only
 
-    # 1. Survey grids, shallowest 5 m value per cell.
+    # 1. DoT survey grids, shallowest 5 m value per cell.
     surv = np.full(shape, np.nan, "float32")
     for name in cfg["rasters"]:
-        path = download(f"{S3}/Rasters/{name}_5m.tif", os.path.join(raw, f"{name}_5m.tif"))
+        path = download(f"{S3}/Rasters/{name}_5m.tif", os.path.join(dot, f"{name}_5m.tif"))
         tmp = np.full(shape, np.nan, "float32")
         with rasterio.open(path) as src:
+            # Most use -9999 for no data; Albany and Esperance the lowest float.
             reproject(rasterio.band(src, 1), tmp, dst_transform=T, dst_crs="EPSG:4326",
-                      src_nodata=-9999, dst_nodata=np.nan, resampling=Resampling.max)
+                      src_nodata=src.nodata if src.nodata is not None else -9999, dst_nodata=np.nan,
+                      resampling=Resampling.max)
         ok = np.isfinite(tmp) & (tmp > -200)
         surv[ok] = tmp[ok]
         sid[ok] = add_source(f"WA DoT survey grid, {re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', name)} (multibeam, LiDAR or laser, 5 m)", 1)
         log(f"  {name}: {ok.mean():.2%}")
     surv[land_m] = np.nan
+
+    # 1b. AusSeabed survey grids where the DoT grids don't reach.
+    svy = None
+    if cfg["surveys"]:
+        svy, which = read_surveys(cfg["surveys"], surveys_dir, T, shape)
+        svy[land_m] = np.nan
+        ok = np.isfinite(svy) & ~np.isfinite(surv)
+        surv[ok] = svy[ok]
+        for i, name in enumerate(cfg["surveys"], 1):
+            sid[ok & (which == i)] = add_source(SURVEYS[name][2], 1)
+        del which
     grid_m = np.isfinite(surv)
 
     # 2. Soundings, interpolated between survey lines, only close to real data: within MAX_GAP_M in
     # rivers and harbours, sea_gap_m at sea (where lines can be a few hundred metres apart).
-    zips = [download(f"{S3}/PointData/{p}.zip", os.path.join(raw, f"{p}.zip")) for p in cfg["points"]]
+    zips = [download(f"{S3}/PointData/{p}.zip", os.path.join(dot, f"{p}.zip")) for p in cfg["points"]]
     pts, pid = read_points(zips, T, shape, add_source)
     pts[land_m | np.isfinite(surv)] = np.nan
     measured = np.isfinite(pts)   # sounding cells, before filling between the lines
-    cellx = RES * 111320 * np.cos(np.radians((s + n) / 2))
-    celly = RES * 110900
+    cellx = res * 111320 * np.cos(np.radians(lat))
+    celly = res * 110900
     gap = cfg["sea_gap_m"]
     reach = int(np.ceil(gap / 2 / min(cellx, celly)))
     if reach <= 12:
@@ -486,11 +724,16 @@ def main():
     del pts, lab, pid
     abt = None
     if cfg["abt30"]:
-        # 2b. LiDAR and multibeam from the 30 m compilation, where the DoT surveys don't reach.
+        # 2b. LiDAR and multibeam from the 30 m compilation, where the surveys don't reach.
         abt, real, tid = read_abt30(raw, cfg["bbox"], T, shape)
+        both = measured & real & (abt < 0)
+        if both.sum() > 100:
+            d = (surv - abt)[both]
+            log(f"soundings minus LiDAR/multibeam: median {np.median(d):+.2f} m, middle half {np.percentile(d, 25):+.2f} "
+                f"to {np.percentile(d, 75):+.2f} m, over 1 m shallower {(d > 1).mean():.1%} ({both.sum()} cells)")
         ok = real & ~land_m & ~river_m & ~np.isfinite(surv) & (abt < 0)
         if cfg.get("lidar_first"):
-            # Also over soundings and what was filled between them, but not the DoT 5 m grids, and not a
+            # Also over soundings and what was filled between them, but not the survey grids, and not a
             # sounding over 1 m shallower than the LiDAR (a shoal it may have smoothed away).
             shoal = measured & (surv > abt + 1)
             ok |= real & ~land_m & ~river_m & ~grid_m & ~shoal & (abt < 0)
@@ -503,8 +746,10 @@ def main():
     have = np.isfinite(surv)
     log(f"surveyed share of river/harbour water: {(have & river_m).sum() / max(1, river_m.sum()):.1%}; "
         f"of all water: {(have & water_m).sum() / water_m.sum():.1%}")
+    # The measured depths, for checking the finished chart.
+    meas = np.where((sid > 0) & water_m, surv, np.nan).astype("float32")
 
-    # 3. Sea without survey: 250 m grid, shifted to meet the surveys around the edges.
+    # 3. Sea without survey: the 30 m grid where there is one, else the 250 m grid, shifted to meet the surveys.
     base = np.full(shape, np.nan, "float32")
     with rasterio.open(base_path) as src:
         reproject(rasterio.band(src, 1), base, dst_transform=T, dst_crs="EPSG:4326",
@@ -512,11 +757,13 @@ def main():
     base250 = base
     abt_have = None
     if abt is not None:
-        # The rest of the 30 m grid (south of 28 S) is a better base than the 250 m one.
         base = np.where(np.isfinite(abt), abt, base250)
         abt_have = np.isfinite(abt)
         del abt
-    f = 10
+    # Where two boxes meet, both fade into this, so they agree: the base grid with the AusSeabed surveys on top.
+    ref = base if svy is None else np.where(np.isfinite(svy), svy, base)
+    del svy
+    f = max(1, round(0.001 / res))   # blocks of about 100 m
     R, C = rows // f * f, cols // f * f
     hv = have[:R, :C] & ~river_m[:R, :C] & np.isfinite(base[:R, :C]) & (weight[:R, :C] > 0.999)
     dl = np.where(hv, np.nan_to_num(surv[:R, :C] - base[:R, :C]), 0)
@@ -530,16 +777,17 @@ def main():
     z = base + big
     z = np.where(have, np.where(np.isfinite(z), weight * surv + (1 - weight) * z, surv), z)
     from_survey = have & (weight >= 0.5)
-    del weight
-    # Match the 250 m chart exactly at the edge of the box.
-    edge = np.minimum.reduce([np.broadcast_to(np.minimum(np.arange(rows), np.arange(rows)[::-1])[:, None], shape),
-                              np.broadcast_to(np.minimum(np.arange(cols), np.arange(cols)[::-1])[None], shape)])
-    k = np.clip((edge - 40) / 150, 0, 1).astype("float32")
+    del weight, surv, big
+    # Meet the 250 m chart exactly where no box lies beyond, and the neighbouring box where one does.
+    k_out, k_nb = edge_weights(region, T, shape, lat)
     sea_m = water_m & ~river_m
-    z = np.where(sea_m, z * k + base250 * (1 - k), z)
+    z = np.where(sea_m, z * k_out + base250 * (1 - k_out), z)
+    z = np.where(sea_m, z * k_nb + ref * (1 - k_nb), z)
     z[river_m & ~have] = np.nan
-    from_survey &= ~sea_m | (k >= 0.5)
-    del base, base250, big, edge, k
+    inner = np.minimum(k_out, k_nb)
+    from_survey &= ~sea_m | (inner >= 0.5)
+    meas[inner < 0.999] = np.nan
+    del base, base250, ref, k_out, k_nb, inner
 
     # 4. Light smoothing that never lowers a shoal by more than 0.25 m.
     z[water_m] = np.minimum(z[water_m], -0.05)
@@ -562,30 +810,49 @@ def main():
                            dtype="float32", crs="EPSG:4326", transform=T, nodata=np.nan, compress="deflate") as dbg:
             dbg.write(z, 1)
 
+    # Check points: measured depths inside this region's own area, in every depth band (check_chart.mjs).
+    rng = np.random.default_rng(1)
+    in_own = rasterize([clip], shape, transform=T, dtype="uint8").astype(bool)
+    ok = np.isfinite(meas) & np.isfinite(z) & in_own
+    checks = []
+    xs = T.c + (np.arange(cols) + 0.5) * res
+    ys = T.f - (np.arange(rows) + 0.5) * res
+    for lo, hi in zip(CHECK_BANDS, CHECK_BANDS[1:]):
+        rr, cc = np.nonzero(ok & (meas >= lo) & (meas < hi))
+        for i in rng.choice(len(rr), min(150, len(rr)), replace=False):
+            checks.append([round(float(xs[cc[i]]), 6), round(float(ys[rr[i]]), 6), round(float(meas[rr[i], cc[i]]), 2),
+                           f"{lo}..{hi}", region])
+    json.dump(checks, open(os.path.join(out_dir, f"{region}_check.json"), "w"))
+    log("check points", len(checks))
+    del meas, in_own, ok
+
     src_feats = source_layer(sources, sid, from_survey, water_m, river_m, np.isfinite(z), abt_have,
-                             cfg["abt30"], T, shape, (s + n) / 2)
+                             cfg["abt30"], T, shape, lat)
     del sid, from_survey, abt_have
 
     # 5. Vectorise.
-    x = T.c + (np.arange(cols) + 0.5) * RES
-    y = T.f - (np.arange(rows) + 0.5) * RES
+    x = T.c + (np.arange(cols) + 0.5) * res
+    y = T.f - (np.arange(rows) + 0.5) * res
     depth = np.ma.masked_invalid(-z)
     del z
     gen = contourpy.contour_generator(x, y, depth, name="serial", corner_mask=True,
                                       fill_type=contourpy.FillType.OuterOffset,
                                       line_type=contourpy.LineType.Separate)
-    min_area = 3 * RES * RES
+    min_area = 3 * res * res
     step = 0.02
     land_tiles = [q for i in np.arange(w - PAD, e + PAD, step) for j in np.arange(s - PAD, n + PAD, step)
                   for q in polys_of(land.intersection(box(i, j, i + step, j + step)))]
     land_tree = shapely.STRtree(land_tiles)
+    shapely.prepare(clip)
 
     def write(name, feats):
-        path = os.path.join(work, name)
+        path = os.path.join(out_dir, name)
         k = 0
         with open(path, "w") as fh:
             for geom, props, tc in feats:
-                geom = geom.intersection(clip)
+                # Most features lie wholly inside: only cut the ones that cross the box or a hole in it.
+                if not clip.contains(geom):
+                    geom = geom.intersection(clip)
                 if geom.is_empty:
                     continue
                 geom = shapely.set_precision(geom, 1e-6)
@@ -607,34 +874,38 @@ def main():
                 poly = Polygon(rings[0], [r for r in rings[1:] if Polygon(r).area >= min_area / 3])
                 if poly.area < min_area / 3:
                     continue
-                poly = poly.simplify(RES * 0.2)
+                poly = poly.simplify(res * 0.2)
                 if not poly.is_valid:
                     poly = poly.buffer(0)
                 yield poly, {"dmin": lo, "dmax": hi}, None
 
     def lines():
-        for lv in sorted(LINES + FINE):
+        for lv in sorted(LINES + FINE + MID):
             for p in gen.lines(lv):
                 closed = len(p) > 3 and np.allclose(p[0], p[-1])
                 if len(p) < 4 or (closed and Polygon(p).area < min_area):
                     continue
-                ln = LineString(p).simplify(RES * 0.2)
+                ln = LineString(p).simplify(res * 0.2)
                 # Depths run slightly under the land; trim that part off the contours.
                 hit = land_tree.query(ln, predicate="intersects")
                 if len(hit):
                     ln = ln.difference(unary_union([land_tiles[i] for i in hit]))
                 for part in shapely.get_parts(ln):
-                    if part.length > RES * 1.5:
-                        yield part, {"depth": lv}, ({"minzoom": 12} if lv in FINE else None)
+                    if part.length > res * 1.5:
+                        yield part, {"depth": lv}, ({"minzoom": 12} if lv in FINE or lv in MID else None)
 
     write(f"{region}_depth.geojsonl", bands())
     write(f"{region}_contour.geojsonl", lines())
     write(f"{region}_source.geojsonl", src_feats)
     write(f"{region}_land.geojsonl", ((p, {}, None) for p in polys_of(land)))
+    write(f"{region}_coast.geojsonl", ((ln.simplify(res * 0.2), {}, None) for ln in coast_lines(land, clip)))
     write(f"{region}_water.geojsonl", ((p, {}, None) for p in polys_of(inland)))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4) or (len(sys.argv) == 4 and sys.argv[3] not in REGIONS):
+    if sys.argv[1:] == ["--list"]:
+        print(" ".join(REGIONS))
+    elif len(sys.argv) == 4 and sys.argv[3] in REGIONS:
+        main()
+    else:
         sys.exit(__doc__)
-    main()

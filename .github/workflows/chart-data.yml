@@ -45,21 +45,43 @@ jobs:
           path: pipeline/build/ausbathytopo.zip
           key: ausbathytopo-australia-2024-250m
 
-      - name: Python packages for the detailed area
+      # WA DoT survey files (last changed 2020) and AusSeabed survey zips, shared by the detailed areas.
+      - name: Cache survey downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            pipeline/build/dot
+            pipeline/build/surveys/*.zip
+          key: surveys-${{ hashFiles('pipeline/scripts/build_metro.py') }}
+          restore-keys: surveys-
+
+      # OpenStreetMap coast from Overpass, one request per detailed area: kept for a week, to go easy on the servers.
+      - name: Week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Cache coastline downloads
+        uses: actions/cache@v4
+        with:
+          path: pipeline/build/*_raw/osm_*.json
+          key: osm-${{ steps.week.outputs.week }}
+
+      - name: Python packages for the detailed areas
         run: |
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install -q -r pipeline/requirements.txt
 
-      - name: Build wa.pmtiles
+      - name: Build the chart sections
         env:
           PY: /tmp/venv/bin/python
         run: ./pipeline/build.sh
 
-      # Releases only on explicit request: never published automatically.
+      # One file per section (pipeline/scripts/sections.py). Releases only on explicit request: never automatic.
       - uses: actions/upload-artifact@v4
         with:
-          name: wa
-          path: pipeline/out/wa.pmtiles
+          name: charts
+          path: |
+            pipeline/out/*.pmtiles
+            !pipeline/out/wa-relief.pmtiles
           retention-days: 7
 
       - name: Publish release
@@ -68,8 +90,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="chart-wa-$(date -u +%Y%m%d-%H%M)"
-          SIZE=$(du -h pipeline/out/wa.pmtiles | cut -f1)
-          gh release create "$TAG" pipeline/out/wa.pmtiles \
-            --title "WA chart $(date -u +%Y-%m-%d)" \
-            --notes "Offline WA chart (${SIZE}). Import in the app via ☰ → Charts & relief data. NOT FOR NAVIGATION." \
-            --latest=false
+          FILES=$(for id in $(/tmp/venv/bin/python pipeline/scripts/sections.py --list); do echo "pipeline/out/$id.pmtiles"; done)
+          {
+            echo "Offline chart sections:"
+            for f in $FILES; do echo "- $(basename "$f") ($(du -h "$f" | cut -f1))"; done
+            echo
+            echo "Import in the app via ☰ → Charts, offline areas & updates. NOT FOR NAVIGATION."
+          } > /tmp/notes.md
+          gh release create "$TAG" $FILES --title "WA charts $(date -u +%Y-%m-%d)" --notes-file /tmp/notes.md --latest=false

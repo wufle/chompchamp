@@ -22,8 +22,8 @@
   idb.get('wind').then((f) => { if (f && f.u && !wind.forecast) { wind.forecast = f; windChanged(); } }, () => {});
   const windAtNow = (p) => C.windAt(wind.forecast, p.lat, p.lon, Date.now());
   const wavesAtNow = (p) => C.wavesAt(wind.forecast, p.lat, p.lon, Date.now());
-  const windOn = () => layerState('wind', false).on && !!files.chart;
-  const wavesOn = () => layerState('waves', false).on && !!files.chart;
+  const windOn = () => layerState('wind', false).on && hasChart();
+  const wavesOn = () => layerState('waves', false).on && hasChart();
   const shownTime = () => windTime ?? Date.now();
   const windLabel = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' });
 

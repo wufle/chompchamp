@@ -159,10 +159,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var barInsets = androidx.core.graphics.Insets.NONE
     private val io = Executors.newSingleThreadExecutor()
 
-    private val chartFile: File by lazy { File(filesDir, "charts/wa.pmtiles") }
-    private val reliefFile: File by lazy { File(filesDir, "charts/relief.pmtiles") }
-    /** Depth and zones from the chart file, for anywhere, on screen or not. */
-    private val chartReader by lazy { ChartReader(chartFile) }
+    /** The chart sections ("charts/<section>.pmtiles"), shown and read together: depth and zones for anywhere. */
+    private val charts by lazy { ChartSet(File(filesDir, "charts")) }
+    private val reliefFile: File by lazy { File(filesDir, "charts/${ChartSet.RELIEF}") }
     private val chartExec by lazy { Executors.newSingleThreadExecutor() }
     private var lookingUp = false
 
@@ -672,7 +671,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
      */
     private fun checkRoute() {
         if (plan.waypoints.size < 2) { Toast.makeText(this, "Add at least two waypoints", Toast.LENGTH_SHORT).show(); return }
-        if (!chartFile.exists()) { Toast.makeText(this, R.string.no_chart, Toast.LENGTH_SHORT).show(); return }
+        if (charts.isEmpty()) { Toast.makeText(this, R.string.no_chart, Toast.LENGTH_SHORT).show(); return }
         zoomToRoute(plan)
         snack("Checking route…").setDuration(1500).show()
         mapView.addOnDidBecomeIdleListener(object : MapView.OnDidBecomeIdleListener {
@@ -687,6 +686,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val m = map ?: return
         val safety = settings.safetyDepthM
         val issues = mutableListOf<String>()
+        val landIds = chartLayers("land")
+        val depthIds = chartLayers("depth-fill")
+        val noTakeIds = chartLayers("zones-notake-fill")
         plan.waypoints.zipWithNext().forEachIndexed { leg, (a, b) ->
             val pa = m.projection.toScreenLocation(LatLng(a.lat, a.lon))
             val pb = m.projection.toScreenLocation(LatLng(b.lat, b.lon))
@@ -698,12 +700,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
             for (s in 0..steps) {
                 val t = s.toFloat() / steps
                 val p = PointF(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t)
-                val onLand = m.queryRenderedFeatures(p, "land").isNotEmpty()
+                val onLand = chartFeatures(p, landIds).isNotEmpty()
                 if (onLand) land = true
-                val d = m.queryRenderedFeatures(p, "depth-fill").firstOrNull()?.getNumberProperty("dmin")?.toInt()
+                val d = chartFeatures(p, depthIds).firstOrNull()?.getNumberProperty("dmin")?.toInt()
                 if (d == null) { if (!onLand) unknown = true }
                 else if (shallowest == null || d < shallowest!!) shallowest = d
-                m.queryRenderedFeatures(p, "zones-notake-fill").forEach { f ->
+                chartFeatures(p, noTakeIds).forEach { f ->
                     f.getStringProperty("name")?.let { zones.add(it) }
                 }
             }
@@ -715,7 +717,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         val body = (if (issues.isEmpty()) "No land, shallow water (< ${safety.toInt()} m) or no-fishing zones found on the route."
         else issues.joinToString("\n\n")) +
-            "\n\nDepths are survey data around Perth and a 250 m model elsewhere, measured from about mean sea level: " +
+            "\n\nDepths are survey data around the South West's harbours, a 30 m model over the shelf from Kalbarri to " +
+            "Cape Leeuwin and a 250 m model elsewhere, measured from about mean sea level: " +
             "expect less water at low tide. Small reefs, rocks and bars can be missed. Check official charts."
         MaterialAlertDialogBuilder(this).setTitle("Route check").setMessage(body)
             .setPositiveButton(android.R.string.ok, null).show()
@@ -1424,7 +1427,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun createUpdater(prefs: android.content.SharedPreferences) =
         Updater(this, prefs, userAgent, io, object : Updater.Host {
-            override val chartFile get() = this@MainActivity.chartFile
+            override val charts get() = this@MainActivity.charts
             override val reliefFile get() = this@MainActivity.reliefFile
             override fun importDownloaded(f: File, onDone: (Boolean) -> Unit) =
                 importChartFile(Uri.fromFile(f)) { ok -> f.delete(); onDone(ok) }
@@ -1484,6 +1487,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
     // Map interaction
     // =========================================================================
 
+    /** The copies of chart layers in the style, one per installed section ("depth-fill@wa-south"). */
+    private fun chartLayers(vararg ids: String): Array<String> {
+        val all = map?.style?.layers?.map { it.id } ?: return emptyArray()
+        return all.filter { l -> ids.any { l.startsWith("$it@") } }.toTypedArray()
+    }
+
+    /** Rendered features of chart layers at a point. (With no layer ids, MapLibre would search every layer.) */
+    private fun chartFeatures(p: PointF, layerIds: Array<String>): List<org.maplibre.geojson.Feature> {
+        val m = map ?: return emptyList()
+        return if (layerIds.isEmpty()) emptyList() else m.queryRenderedFeatures(p, *layerIds)
+    }
+
     private fun hitFeature(point: LatLng, layer: String): org.maplibre.geojson.Feature? {
         val m = map ?: return null
         val s = m.projection.toScreenLocation(point)
@@ -1540,7 +1555,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun showZoneInfo(point: LatLng, always: Boolean = false) {
         val m = map ?: return
         val screen = m.projection.toScreenLocation(point)
-        val features = m.queryRenderedFeatures(screen, "zones-notake-fill", "zones-restricted-fill", "zones-park-fill")
+        val features = chartFeatures(screen, chartLayers("zones-notake-fill", "zones-restricted-fill", "zones-park-fill"))
         if (features.isEmpty()) {
             if (always) Toast.makeText(this, "No zones here", Toast.LENGTH_SHORT).show()
             return
@@ -1683,11 +1698,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val info = packageManager.getPackageInfo(packageName, 0)
             "${info.versionName} (build ${PackageInfoCompat.getLongVersionCode(info)})"
         }.getOrDefault("unknown")
-        val chart = if (chartFile.exists()) fileInfo(chartFile) else "not installed"
+        val chart = charts.sections().joinToString("; ") { "${it.id} (${fileInfo(it.file)})" }.ifEmpty { "not installed" }
         MaterialAlertDialogBuilder(this)
             .setIcon(R.mipmap.ic_launcher)
             .setTitle(R.string.app_name)
-            .setMessage("Version $version\nChart: $chart\n\nFree offline fishing chartplotter for Western Australia.\n" +
+            .setMessage("Version $version\nCharts: $chart\n\nFree offline fishing chartplotter for Western Australia.\n" +
                 "Source code, data credits and licences are on GitHub:\n$GITHUB_URL")
             .setPositiveButton("Open GitHub") { _, _ ->
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GITHUB_URL))) }
@@ -1882,7 +1897,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun showLayersPanel() {
         displayPanelOpen = false
         panel.show("Map layers", { rows ->
-            layers.fillPanel(rows, map?.style?.takeIf { chartFile.exists() })
+            layers.fillPanel(rows, map?.style?.takeIf { !charts.isEmpty() })
         })
     }
 
@@ -2143,7 +2158,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun loadStyle() {
         val m = map ?: return
-        val json = if (chartFile.exists()) buildStyleJson() else {
+        val json = if (!charts.isEmpty()) buildStyleJson() else {
             Toast.makeText(this, R.string.no_chart, Toast.LENGTH_LONG).show()
             EMPTY_STYLE
         }
@@ -2161,10 +2176,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun buildStyleJson(): String {
-        val style = JSONObject(
-            assets.open("chart-style.json").bufferedReader().use { it.readText() }
-                .replace("{{CHART_URL}}", "pmtiles://file://${chartFile.absolutePath}")
-        )
+        val style = JSONObject(assets.open("chart-style.json").bufferedReader().use { it.readText() })
+        // One source per chart section, and each chart layer once per section ("depth-fill@wa-south"), side by side
+        // so the style's drawing order holds. Sections don't overlap, so each place is drawn once.
+        val sections = charts.sections()
+        val sources = style.getJSONObject("sources")
+        val chartSource = sources.getJSONObject("chart")
+        sources.remove("chart")
+        sections.forEachIndexed { i, sec ->
+            val src = JSONObject(chartSource.toString()).put("url", "pmtiles://file://${sec.file.absolutePath}")
+            if (i > 0) src.remove("attribution")   // shown once
+            sources.put("chart-${sec.id}", src)
+        }
+        val base = style.getJSONArray("layers")
+        val split = JSONArray()
+        for (i in 0 until base.length()) {
+            val layer = base.getJSONObject(i)
+            if (layer.optString("source") != "chart") { split.put(layer); continue }
+            for (sec in sections) {
+                split.put(JSONObject(layer.toString()).put("id", "${layer.getString("id")}@${sec.id}").put("source", "chart-${sec.id}"))
+            }
+        }
+        style.put("layers", split)
         // Label fonts ship with the app, so labels work offline from the first launch.
         style.put("glyphs", "asset://glyphs/{fontstack}/{range}.pbf")
         // Reef relief: offline pack if imported, otherwise straight from the DoT server.
@@ -2178,11 +2211,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
         style.getJSONObject("sources").put("relief", relief)
         val src = style.getJSONArray("layers")
         val out = JSONArray()
+        val lastLand = (0 until src.length()).lastOrNull { src.getJSONObject(it).getString("id").startsWith("land@") }
         for (i in 0 until src.length()) {
             val layer = src.getJSONObject(i)
             out.put(layer)
             // Above land (so coarse land never hides surveyed water), below zones and contours.
-            if (layer.getString("id") == "land") {
+            if (i == lastLand) {
                 out.put(JSONObject().put("id", "relief").put("type", "raster").put("source", "relief")
                     .put("paint", JSONObject().put("raster-opacity", 0.9)))
             }
@@ -2206,10 +2240,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
         items += "Save an area for offline use…" to { offlinePanel.show() }
         items += "Check for updates…" to { updater.checkNow() }
         items += "Import chart or relief file…" to { openChartPicker() }
-        if (chartFile.exists()) {
-            items += "Remove chart\n   ${fileInfo(chartFile)}" to {
-                confirm("Remove the chart (${fileInfo(chartFile)})?\n\nThe map will be blank until you import a chart again. " +
-                    "Routes, marks and settings are kept.") { removeChartFile(chartFile, "Chart removed") }
+        for (sec in charts.sections()) {
+            items += "Remove chart: ${sec.title}\n   ${fileInfo(sec.file)}" to {
+                confirm("Remove the chart ${sec.title} (${fileInfo(sec.file)})?\n\nThat part of the map will be blank until " +
+                    "you import it again. Routes, marks and settings are kept.") { removeChartFile(sec.file, "Chart removed") }
             }
         }
         if (reliefFile.exists()) {
@@ -2233,7 +2267,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
         }
         val title = when {
-            !chartFile.exists() -> "Charts · no chart installed"
+            charts.isEmpty() -> "Charts · no chart installed"
             reliefFile.exists() -> "Charts · reef relief pack installed"
             else -> "Charts · reef relief online"
         }
@@ -2246,6 +2280,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun removeChartFile(f: File, message: String) {
         if (f.delete() || !f.exists()) {
+            charts.refresh()
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
             locationActive = false
             loadStyle()
@@ -2273,7 +2308,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (uri != null) {
             intent?.action = null // don't re-import on rotation
             // Comes from another app or a web page, so never replace the chart without asking.
-            confirm("Import this file into ChompChamp?\n\nIt replaces the chart or relief pack you have installed. " +
+            confirm("Import this file into ChompChamp?\n\nIt replaces the same chart section or relief pack if you have it. " +
                 "Only continue if you trust where it came from.") { importChartFile(uri) }
         }
     }
@@ -2291,13 +2326,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    /** Vector tiles → main chart. Raster tiles → reef relief pack. */
+    /**
+     * Vector tiles → a chart section, named by its metadata ("ChompChamp chart wa-south"; the older single chart is
+     * "wa"), replacing the same section and any it overlaps. Raster tiles → reef relief pack.
+     */
     private fun importChartFile(uri: Uri, then: ((Boolean) -> Unit)? = null) {
         Toast.makeText(this, R.string.importing, Toast.LENGTH_SHORT).show()
         io.execute {
             val result = runCatching {
-                chartFile.parentFile?.mkdirs()
-                val tmp = File(chartFile.parentFile, "import.tmp")
+                reliefFile.parentFile?.mkdirs()
+                val tmp = File(reliefFile.parentFile, "import.tmp")
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "cannot open file" }
                     tmp.outputStream().use { input.copyTo(it, 1 shl 20) }
@@ -2308,9 +2346,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     error("that isn't a .pmtiles chart file")
                 }
                 // PMTiles v3 header byte 99 = tile type: 1 MVT, 2 PNG, 3 JPEG, 4 WebP
-                val dest = if (header[99].toInt() == 1) chartFile else reliefFile
-                if (!tmp.renameTo(dest)) error("could not save file")
-                if (dest == chartFile) "Chart imported" else "Reef relief pack imported (works offline now)"
+                if (header[99].toInt() != 1) {
+                    if (!tmp.renameTo(reliefFile)) error("could not save file")
+                    return@runCatching "Reef relief pack imported (works offline now)"
+                }
+                val id = ChartSet.sectionOf(ChartReader.metadata(tmp)?.optString("name"))
+                // A section replaces any it overlaps: "wa-south" the older single "wa" chart, and the other way round.
+                val replaced = charts.sections().filter { it.id != id && ChartSet.clash(it.id, id) }
+                if (!tmp.renameTo(charts.file(id))) error("could not save file")
+                replaced.forEach { it.file.delete() }
+                charts.refresh()
+                "Chart imported: ${ChartSet.title(id)}" + if (replaced.isEmpty()) "" else
+                    ". It replaces ${replaced.joinToString(" and ") { if (it.id == "wa") "the older single WA chart" else it.title }}"
             }
             runOnUiThread {
                 result.onSuccess { msg ->
@@ -2562,7 +2609,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     /** Start or stop the wind streaks, and fetch a forecast for the view if needed. */
     private fun updateWind(fetch: Boolean = true) {
-        val ok = started && chartFile.exists()
+        val ok = started && !charts.isEmpty()
         val windOn = layers.isOn(MapOverlay.WIND) && ok
         val wavesOn = layers.isOn(MapOverlay.WAVES) && ok
         val on = windOn || wavesOn
@@ -2813,7 +2860,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun chartAt(lat: Double, lon: Double): ChartReader.Result? =
-        runCatching { chartReader.at(lat, lon) }.getOrNull()?.takeIf { it.known }
+        runCatching { charts.at(lat, lon) }.getOrNull()?.takeIf { it.known }
 
     private fun depthOf(r: ChartReader.Result): String {
         val d = r.depth
@@ -2831,8 +2878,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (!started) return "--"
         val screen = m.projection.toScreenLocation(p)
         if (screen.x < 0 || screen.y < 0 || screen.x > mapView.width || screen.y > mapView.height) return "off screen"
-        if (m.queryRenderedFeatures(screen, "land").isNotEmpty()) return "land"
-        val f = m.queryRenderedFeatures(screen, "depth-fill").firstOrNull() ?: return "--"
+        if (chartFeatures(screen, chartLayers("land")).isNotEmpty()) return "land"
+        val f = chartFeatures(screen, chartLayers("depth-fill")).firstOrNull() ?: return "--"
         val dmin = f.getNumberProperty("dmin")?.toInt() ?: return "--"
         val dmax = f.getNumberProperty("dmax")?.toInt()
         return if (dmax == null || dmax >= 2000) ">$dmin" else "$dmin–$dmax"
@@ -2876,8 +2923,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val m = map ?: return null
         if (!started) return null
         val screen = m.projection.toScreenLocation(p)
-        m.queryRenderedFeatures(screen, "zones-notake-fill").firstOrNull()?.let { return ZoneHit(true, it.getStringProperty("name")) }
-        m.queryRenderedFeatures(screen, "zones-restricted-fill").firstOrNull()?.let { return ZoneHit(false, it.getStringProperty("name")) }
+        chartFeatures(screen, chartLayers("zones-notake-fill")).firstOrNull()?.let { return ZoneHit(true, it.getStringProperty("name")) }
+        chartFeatures(screen, chartLayers("zones-restricted-fill")).firstOrNull()?.let { return ZoneHit(false, it.getStringProperty("name")) }
         return null
     }
 

@@ -6,7 +6,7 @@
     "chart": {
       "type": "vector",
       "url": "{{CHART_URL}}",
-      "attribution": "Depth: \u00a9 Geoscience Australia (AusBathyTopo, incorporating AHO data), WA Department of Transport (CC BY 4.0). Coast and place names: \u00a9 OpenStreetMap contributors. Boat ramps: WA Department of Transport. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia."
+      "attribution": "Depth: \u00a9 Geoscience Australia (AusBathyTopo and AusSeabed surveys, incorporating AHO data), Australian Hydrographic Office, WA Department of Transport (CC BY 4.0). Coast and place names: \u00a9 OpenStreetMap contributors. Boat ramps: WA Department of Transport. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia."
     },
     "satellite-land": {
       "type": "raster",
@@ -59,7 +59,8 @@
       "source": "chart",
       "source-layer": "water",
       "paint": {
-        "fill-color": "#a9bfd1"
+        "fill-color": "#a9bfd1",
+        "fill-antialias": false
       }
     },
     {
@@ -91,7 +92,8 @@
           "#f0f6fc",
           200,
           "#f8fbfe"
-        ]
+        ],
+        "fill-antialias": false
       }
     },
     {
@@ -101,7 +103,17 @@
       "source-layer": "land",
       "paint": {
         "fill-color": "#efe2bd",
-        "fill-outline-color": "#8c7a4f"
+        "fill-antialias": false
+      }
+    },
+    {
+      "id": "coast",
+      "type": "line",
+      "source": "chart",
+      "source-layer": "coast",
+      "paint": {
+        "line-color": "#8c7a4f",
+        "line-width": 1
       }
     },
     {

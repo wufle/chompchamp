@@ -1,54 +1,71 @@
 #!/usr/bin/env bash
-# Combine depth, contours, land and fishing zones into one offline wa.pmtiles.
+# Combine depth, contours, land and fishing zones into one offline chart per section (sections.py):
+# out/<section>.pmtiles, e.g. out/wa-south.pmtiles.
 set -euo pipefail
 
 WORK=${WORK:-build}
 OUT=${OUT:-out}
+PY=${PY:-python3}
 mkdir -p "$OUT"
+HERE=$(dirname "$0")
 
-ATTR='Depth © Geoscience Australia (AusBathyTopo, incorporating AHO data), WA Department of Transport (CC BY 4.0). Coast © OpenStreetMap contributors. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia.'
+ATTR='Depth © Geoscience Australia (AusBathyTopo and AusSeabed surveys, incorporating AHO data), Australian Hydrographic Office, WA Department of Transport (CC BY 4.0). Coast © OpenStreetMap contributors. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia.'
 
-echo ">> Tiling depth / contours / land (z4-14)"
-tippecanoe -o "$WORK/base.pmtiles" --force \
-  -Z4 -z14 \
-  -L depth:"$WORK/depth.geojsonl" \
-  -L land:"$WORK/land.geojsonl" \
-  -L contour:"$WORK/contour.geojsonl" \
-  --detect-shared-borders \
-  --coalesce-densest-as-needed \
-  --extend-zooms-if-still-dropping \
-  --simplification=2 \
-  --attribution="$ATTR"
+echo ">> Splitting into sections"
+"$PY" "$HERE/split_sections.py" "$WORK"
 
-echo ">> Tiling the detailed areas (Two Rocks to Preston Beach, Kalbarri to Horrocks, Dongara) (z4-14)"
-for layer in depth land water contour source; do
-  cat "$WORK"/metro_$layer.geojsonl "$WORK"/kalbarri_$layer.geojsonl "$WORK"/dongara_$layer.geojsonl > "$WORK/detail_$layer.geojsonl"
+for id in $("$PY" "$HERE/sections.py" --list); do
+  D="$WORK/sections/$id"
+  title=$("$PY" "$HERE/sections.py" --title "$id")
+  echo ">> $id ($title): depth / contours / land (z4-14)"
+  tippecanoe -o "$D/base.pmtiles" --force \
+    -Z4 -z14 \
+    -L depth:"$D/depth.geojsonl" \
+    -L land:"$D/land.geojsonl" \
+    -L contour:"$D/contour.geojsonl" \
+    -L coast:"$D/coast.geojsonl" \
+    --detect-shared-borders \
+    --coalesce-densest-as-needed \
+    --extend-zooms-if-still-dropping \
+    --simplification=2 \
+    --attribution="$ATTR"
+  parts=("$D/base.pmtiles")
+
+  if [[ -s "$D/detail_depth.geojsonl" ]]; then
+    echo ">> $id: detailed areas (z4-14)"
+    tippecanoe -o "$D/detail.pmtiles" --force \
+      -Z4 -z14 \
+      -L depth:"$D/detail_depth.geojsonl" \
+      -L land:"$D/detail_land.geojsonl" \
+      -L water:"$D/detail_water.geojsonl" \
+      -L contour:"$D/detail_contour.geojsonl" \
+      -L source:"$D/detail_source.geojsonl" \
+      -L coast:"$D/detail_coast.geojsonl" \
+      --detect-shared-borders \
+      --no-feature-limit --no-tile-size-limit \
+      --no-tiny-polygon-reduction-at-maximum-zoom \
+      --simplification=2 \
+      --attribution="$ATTR"
+    parts+=("$D/detail.pmtiles")
+  fi
+
+  if [[ $(grep -c '"Feature"' "$D/zones.geojson" || true) -gt 0 ]]; then
+    echo ">> $id: fishing zones (z4-14, never dropped)"
+    tippecanoe -o "$D/zones.pmtiles" --force \
+      -Z4 -z14 \
+      -L zones:"$D/zones.geojson" \
+      --no-feature-limit --no-tile-size-limit \
+      --no-tiny-polygon-reduction \
+      --simplification=2 \
+      --attribution="$ATTR"
+    parts+=("$D/zones.pmtiles")
+  fi
+
+  echo ">> $id: joining"
+  # The app and planner read the section from the name.
+  tile-join -o "$OUT/$id.pmtiles" --force --no-tile-size-limit \
+    --name="ChompChamp chart $id" --description="$title" --attribution="$ATTR" \
+    "${parts[@]}"
 done
-tippecanoe -o "$WORK/metro.pmtiles" --force \
-  -Z4 -z14 \
-  -L depth:"$WORK/detail_depth.geojsonl" \
-  -L land:"$WORK/detail_land.geojsonl" \
-  -L water:"$WORK/detail_water.geojsonl" \
-  -L contour:"$WORK/detail_contour.geojsonl" \
-  -L source:"$WORK/detail_source.geojsonl" \
-  --detect-shared-borders \
-  --no-feature-limit --no-tile-size-limit \
-  --no-tiny-polygon-reduction-at-maximum-zoom \
-  --simplification=2 \
-  --attribution="$ATTR"
-
-echo ">> Tiling fishing zones (z4-14, never dropped)"
-tippecanoe -o "$WORK/zones.pmtiles" --force \
-  -Z4 -z14 \
-  -L zones:"$WORK/zones.geojson" \
-  --no-feature-limit --no-tile-size-limit \
-  --no-tiny-polygon-reduction \
-  --simplification=2 \
-  --attribution="$ATTR"
-
-echo ">> Joining"
-tile-join -o "$OUT/wa.pmtiles" --force --no-tile-size-limit \
-  --name="ChompChamp WA chart" --attribution="$ATTR" \
-  "$WORK/base.pmtiles" "$WORK/metro.pmtiles" "$WORK/zones.pmtiles"
 
 ls -la "$OUT"

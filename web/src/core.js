@@ -363,6 +363,51 @@ const Core = (() => {
     }
   }
 
+  /** The section a chart covers, from its metadata name "ChompChamp chart <id>" (same as ChartSet.sectionOf in the
+   * app). The single chart from before sections ("ChompChamp WA chart") is "wa". */
+  function chartSection(meta) {
+    const m = /^ChompChamp chart ([a-z0-9-]+)$/.exec((meta && meta.name) || '');
+    return m ? m[1] : 'wa';
+  }
+  /** The chart says where its depths came from: it has a "source" layer (0.17.12 on), or it's a chart section, which
+   * may have no detailed area and so no source layer. Either way no source at sea then means the 250 m grid. */
+  const chartHasSource = (meta) => ((meta && meta.vector_layers) || []).some((l) => l.id === 'source') ||
+    /^ChompChamp chart /.test((meta && meta.name) || '');
+  /** Two sections that can't be shown together: one is part of the other ("wa" and "wa-south"). */
+  const sectionsClash = (a, b) => a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
+
+  /**
+   * All the chart sections in use, looked up together (mirrors ChartSet in the app). Sections meet at a line, but a
+   * tile on the line is in both: land and depth come from the first section with either there. A zone is kept whole
+   * in one section even where it reaches past the line, so zones come from every section.
+   */
+  class ChartSet {
+    constructor() { this.charts = []; }   // { id, reader, bounds: [w, s, e, n] }
+    get size() { return this.charts.length; }
+    set(id, reader, bounds) {
+      this.charts = this.charts.filter((c) => c.id !== id).concat({ id, reader, bounds }).sort((a, b) => a.id.localeCompare(b.id));
+    }
+    remove(id) { this.charts = this.charts.filter((c) => c.id !== id); }
+    async at(p) {
+      const covers = (c) => !c.bounds || (p.lon >= c.bounds[0] && p.lon <= c.bounds[2] && p.lat >= c.bounds[1] && p.lat <= c.bounds[3]);
+      let found = null, first = null;
+      const zones = [], seen = new Set();
+      for (const c of this.charts) {
+        if (!covers(c)) continue;
+        const r = await c.reader.at(p);
+        if (!r.known) continue;
+        first ??= r;
+        if (!found && (r.land || r.depth)) found = r;
+        for (const z of r.zones) {
+          const k = JSON.stringify(z);
+          if (!seen.has(k)) { seen.add(k); zones.push(z); }
+        }
+      }
+      const r = found || first;
+      return r ? { ...r, zones } : { known: false, land: false, depth: null, zones: [], source: null };
+    }
+  }
+
   /** Where a depth comes from outside the detailed areas (same as ChartReader.NATIONAL_GRID in the app). */
   const NATIONAL_GRID = { src: 'AusBathyTopo 250 m national grid (Geoscience Australia), compiled from charts and surveys', acc: 4 };
 
@@ -1151,7 +1196,7 @@ const Core = (() => {
 
   return { distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
     emptyRoute, cleanRoute, cleanMark, parseBackup, exportBackup, exportGpx, parseGpx, mergeById, mergeMarks,
-    GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, depthText, checkRoute, pos,
+    GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, depthText, checkRoute, pos,
     fold, placeKind, placeZoom, searchPlaces, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,

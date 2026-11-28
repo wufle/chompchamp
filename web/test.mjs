@@ -233,4 +233,38 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   const box = C.aisPad({ s: -32.2, w: 115.5, n: -32, e: 115.8 });
   near(box.n - box.s, 0.3, 1e-9); assert.ok(C.aisContains(box, { s: -32.2, w: 115.5, n: -32, e: 115.8 })); assert.ok(!C.aisContains(box, { s: -33, w: 115.5, n: -32, e: 115.8 }));
 }
+// Chart sections: the name says which, and each place is answered by the section that has something there
+{
+  assert.equal(C.chartSection({ name: 'ChompChamp chart wa-south' }), 'wa-south');
+  assert.equal(C.chartSection({ name: 'ChompChamp WA chart' }), 'wa');   // the single chart from before sections
+  assert.equal(C.chartSection({}), 'wa');
+  assert.ok(C.chartHasSource({ name: 'ChompChamp chart wa-north', vector_layers: [{ id: 'depth' }] }));   // a section, no detailed area
+  assert.ok(C.chartHasSource({ name: 'ChompChamp WA chart', vector_layers: [{ id: 'source' }] }));
+  assert.ok(!C.chartHasSource({ name: 'ChompChamp WA chart', vector_layers: [{ id: 'depth' }] }));       // before 0.17.12
+  assert.ok(C.sectionsClash('wa', 'wa-south') && C.sectionsClash('wa-north', 'wa') && C.sectionsClash('wa-south', 'wa-south'));
+  assert.ok(!C.sectionsClash('wa-south', 'wa-north') && !C.sectionsClash('wa-south', 'nt'));
+  const none = { known: true, land: false, depth: null, zones: [], source: null };
+  // A tile on the line between sections is in both; the south has nothing north of the line, and the other way round.
+  // (East of 128.5 E is water with no depth band.)
+  const fake = (north) => ({ at: async (p) => ((p.lat > -27) === north && p.lon < 128.5 ? { ...none, depth: [10, 15] } : none) });
+  const set = new C.ChartSet();
+  set.set('wa-south', fake(false), [112, -36, 129, -26.99]);
+  set.set('wa-north', fake(true), [112, -27.01, 129, -13]);
+  assert.equal(set.size, 2);
+  assert.deepEqual((await set.at({ lat: -26.995, lon: 113.5 })).depth, [10, 15]);
+  assert.deepEqual((await set.at({ lat: -27.005, lon: 113.5 })).depth, [10, 15]);
+  // Water without a depth band stays unknown rather than borrowing another section's depth.
+  assert.equal((await set.at({ lat: -20, lon: 128.9 })).depth, null);
+  assert.equal((await set.at({ lat: -40, lon: 113 })).known, false);
+  set.set('wa-south', fake(false), [112, -36, 129, -26.99]);   // the same section again replaces it
+  assert.equal(set.size, 2);
+  // A zone is kept whole in one section, even past the line: it still shows on the other side.
+  const park = { name: 'Abrolhos Marine Park', zone_class: 'park' };
+  set.set('wa-north', { at: async (p) => (p.lat < -26.9 ? { ...none, zones: [park] } : { ...none, depth: [10, 15] }) }, [112, -27.2, 129, -13]);
+  const south = await set.at({ lat: -27.05, lon: 113.5 });
+  assert.deepEqual(south.depth, [10, 15]);
+  assert.deepEqual(south.zones, [park]);
+  set.remove('wa-north');
+  assert.equal((await set.at({ lat: -26.995, lon: 113.5 })).depth, null);
+}
 console.log('planner tests passed');

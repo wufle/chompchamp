@@ -21,13 +21,15 @@ Android 8.0 or newer. From the [**latest release**](https://github.com/wufle/cho
 | File | What it is | Needed? |
 |---|---|---|
 | `chompchamp-<version>.apk` | The app | Yes |
-| `wa.pmtiles` (~125 MB) | Offline chart: depths, contours, coast, zones | Yes, or the map is blank |
+| `wa-south.pmtiles` (~110 MB) | Offline chart, Kalbarri to Esperance and the SA border: depths, contours, coast, zones | Yes, for the south |
+| `wa-north.pmtiles` (~90 MB) | Offline chart, Shark Bay to the Kimberley | Yes, for the north |
 | `wa-relief.pmtiles` (~55 MB) | Offline 5 m seabed imagery, ~30 nearshore areas | Optional (streams when online) |
 | `chompchamp-planner.html` | [Planner](#planner-pc-and-iphone) for PC (also [on the web](https://wufle.github.io/chompchamp/)) | Optional |
 
 1. **Install the APK.** Allow "install unknown apps" when asked. It isn't on the Play Store, so Play Protect may warn.
-2. **Add the chart:** ☰ → **Charts, offline areas & updates… → Check for updates… → Download…**, or download
-   `wa.pmtiles` and use **Import chart or relief file…** (don't unzip or rename it).
+2. **Add the chart:** ☰ → **Charts, offline areas & updates… → Check for updates… → Download…** and tick the
+   sections you fish, or download them and use **Import chart or relief file…** (don't unzip them). Sections show
+   together and replace the older single `wa.pmtiles`.
 3. **Seabed imagery (optional):** same again with `wa-relief.pmtiles`.
 4. **Allow location.**
 5. **Satellite offline (optional):** ☰ → Charts, offline areas & updates… → **Save an area for offline use…**, fill the
@@ -37,7 +39,7 @@ Android 8.0 or newer. From the [**latest release**](https://github.com/wufle/cho
 from GitHub. Your data is kept. Automatic checks are off unless you turn them on in Settings. Uninstalling deletes
 your data, so export first (☰ → Data). Photos aren't exported yet.
 
-**Problems?** *Blank map:* no chart imported, or you're outside WA. *"App not installed":* an older copy was signed with
+**Problems?** *Blank map:* no chart imported for that part of the coast, or you're outside WA. *"App not installed":* an older copy was signed with
 a different key; export, uninstall, reinstall. *"That isn't a .pmtiles chart file":* a zip or partial download.
 
 Official builds are signed with this certificate (SHA-256):
@@ -100,8 +102,9 @@ Each layer comes from its own free source, and each can be switched off or faded
 
 ### Cockburn Sound up close
 
-From Two Rocks to Preston Beach, Kalbarri to Horrocks, and Dongara, depths come from WA DoT 5 m surveys, not the 250 m
-national grid. With reef relief on, you see the seabed: channels, banks and the deep basin.
+Around the South West's harbours and towns, from Kalbarri and the Abrolhos to Esperance, depths come from WA DoT 5 m
+surveys, soundings and LiDAR (about 10 m), and over the shelf between them from GA's 30 m grid and multibeam surveys,
+not the 250 m national grid. With reef relief on, you see the seabed: channels, banks and the deep basin.
 
 | Reef relief | Closer: Woodman Point | Same spot, chart only |
 |:---:|:---:|:---:|
@@ -109,13 +112,13 @@ national grid. With reef relief on, you see the seabed: channels, banks and the 
 
 ## Planner (PC and iPhone)
 
-The phone app in a browser, reading the same `wa.pmtiles`, offline once opened: same modes, panels, data fields,
+The phone app in a browser, reading the same chart sections, offline once opened: same modes, panels, data fields,
 tides, wind, AIS, trips and catch log. Swap data with the phone by backup or GPX. It can't save satellite imagery
 offline or keep photos.
 
-- **PC:** download `chompchamp-planner.html` and `wa.pmtiles`, open the HTML and pick the chart (once). Right-click
+- **PC:** download `chompchamp-planner.html` and the chart sections, open the HTML and pick them (once). Right-click
   where the phone long-presses. Keep the file's name and place: some browsers tie your data to it.
-- **iPhone:** in Safari, download `wa.pmtiles`, open [wufle.github.io/chompchamp](https://wufle.github.io/chompchamp/),
+- **iPhone:** in Safari, download `wa-south.pmtiles` (or `wa-north`), open [wufle.github.io/chompchamp](https://wufle.github.io/chompchamp/),
   **Share → Add to Home Screen**, open it from there and pick the chart. GPS only runs while it's open with the screen
   on. Not yet tested on a real iPhone.
 
@@ -141,9 +144,10 @@ The code is [MIT](LICENSE). **The data isn't:** each layer keeps its source's li
 | Layer | Source | Licence |
 |---|---|---|
 | Depth, contours, land (statewide, 250 m) | Geoscience Australia, [AusBathyTopo (Australia) 250m 2024](https://pid.geoscience.gov.au/dataset/ga/150050). Incorporates source bathymetry data reproduced under licence by permission of the Australian Hydrographic Office © Commonwealth of Australia 2009-2023 | CC BY 4.0 |
-| Depth, contours: Two Rocks to Preston Beach, Rottnest, Cockburn Sound, Swan and Canning rivers, Mandurah, Dawesville Cut, Peel–Harvey | WA Department of Transport 5 m composite grids (DOT-022) and point soundings (DOT-021). Heights relative to AHD (about mean sea level), not chart datum | CC BY 4.0 |
-| Depth, contours: Kalbarri to Horrocks | WA Department of Transport 5 m grid (DOT-022) and soundings (DOT-021); south of 28° S also LiDAR and multibeam from Geoscience Australia's [AusBathyTopo 30m (Perth) 2026](https://ecat.ga.gov.au/geonetwork/srv/eng/catalog.search#/metadata/61a348f7-077f-476a-b8a2-b8e3feb2a304), incorporating data © Commonwealth of Australia (AHO) | CC BY 4.0 |
-| Depth, contours: Dongara (Cliff Head to Seven Mile Beach) | LiDAR from Geoscience Australia's [AusBathyTopo 30m (Perth) 2026](https://ecat.ga.gov.au/geonetwork/srv/eng/catalog.search#/metadata/61a348f7-077f-476a-b8a2-b8e3feb2a304), incorporating data © Commonwealth of Australia (AHO); WA Department of Transport 5 m grid (DOT-022) and soundings (DOT-021), 1991–2011 | CC BY 4.0 |
+| Depth, contours: detailed areas (about 10 m) at Kalbarri, the Abrolhos, Geraldton, Dongara, Jurien Bay, Lancelin, Two Rocks to Preston Beach (with Rottnest, Cockburn Sound, the Swan and Canning rivers, Mandurah and Peel–Harvey), Bunbury and Geographe Bay, Augusta and Cape Leeuwin, Walpole to Albany, Bremer Bay, Hopetoun and Esperance | WA Department of Transport 5 m composite grids (DOT-022) and point soundings (DOT-021), 1972–2014. Heights relative to AHD (about mean sea level), not chart datum | CC BY 4.0 |
+| Depth, contours: the west coast shelf from Kalbarri to Cape Leeuwin (about 30 m), and LiDAR and multibeam in the detailed areas there | Geoscience Australia's [AusBathyTopo 30m (Perth) 2026](https://ecat.ga.gov.au/geonetwork/srv/eng/catalog.search#/metadata/61a348f7-077f-476a-b8a2-b8e3feb2a304), incorporating data © Commonwealth of Australia (AHO) | CC BY 4.0 |
+| Depth, contours: survey grids in Geographe Bay, off Cape Leeuwin, at Esperance and over the Bremer, Albany and Leeuwin canyons | © Commonwealth of Australia (Geoscience Australia), via [AusSeabed](https://www.ausseabed.gov.au/): [Geographe Marine Park 5 m grid 2018](https://pid.geoscience.gov.au/dataset/ga/121158), [South-west Corner Marine Park survey 2020–21](https://pid.geoscience.gov.au/dataset/ga/145281), Recherche Archipelago surveys [2003](https://pid.geoscience.gov.au/dataset/ga/145655) and [2005](https://pid.geoscience.gov.au/dataset/ga/145658) (with Curtin University), [Bremer, Leeuwin and Perth canyons survey 2020](https://pid.geoscience.gov.au/dataset/ga/145543) (RV Falkor) | CC BY 4.0 |
+| Depth, contours: hydrographic surveys off Cape Leeuwin and Cape Arid | © Commonwealth of Australia (Australian Hydrographic Office), Hydroscheme Industry Partnership Program, via AusSeabed: [Cape Leeuwin 2022–23](https://pid.geoscience.gov.au/dataset/ga/149146), [Cape Pasley to Pollock Reef 2025](https://pid.geoscience.gov.au/dataset/ga/151055) | CC BY 4.0 |
 | Coastline, river, estuary and marina outlines (detailed areas) | © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) | ODbL 1.0 |
 | No-fishing / restricted zones | WA DPIRD Fisheries Guide, consolidated notices and orders (DPIRD-061), via [SLIP](https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/DPIRD_Fisheries_Guide/MapServer) | CC BY 4.0 |
 | State marine park outlines | WA DBCA Legislated Lands and Waters (DBCA-011) | CC BY-NC 4.0 (non-commercial) |
@@ -179,7 +183,8 @@ known only from official surveys (AHO ENCs) aren't in any free dataset.
 
 ## Roadmap
 
-- [ ] More high-detail areas from WA DoT surveys
+- [x] High-detail South West, Kalbarri to Esperance (DoT surveys, GA's 30 m grid, AusSeabed surveys)
+- [ ] High-detail areas further north (DoT surveys at Carnarvon, Exmouth, Dampier, Broome)
 - [ ] Newer national depth grid (AusBathyTopo 2026), and GA's 30 m Northern Australia grid
 - [ ] Depths adjusted to chart datum
 - [ ] Photos in backups
@@ -194,17 +199,17 @@ catches, bag and size limits.
 
 ```
 android/     Kotlin app, MapLibre Native, reads a local .pmtiles chart
-pipeline/    Builds the offline chart (wa.pmtiles) and relief pack from public data
+pipeline/    Builds the offline chart sections (wa-south.pmtiles, wa-north.pmtiles) and relief pack from public data
 web/         Planner: plain JavaScript, built into one HTML file and the website
 branding/    Logo; make_icon.py writes the launcher icons
 .github/     CI: APK on every push to android/; chart and relief on demand
 ```
 
 - **App:** `cd android && ./gradlew assembleDebug` (JDK 17 + Android SDK). Every push builds an APK artifact (7 days).
-- **Chart** (Python 3.12+, GDAL, `unzip`, `curl`, tippecanoe 2.17+; first run downloads ~3 GB):
+- **Chart** (Python 3.12+, GDAL, `unzip`, `curl`, tippecanoe 2.17+; first run downloads ~4 GB):
   ```sh
   python3 -m venv .venv && .venv/bin/pip install -r pipeline/requirements.txt
-  PY="$PWD/.venv/bin/python" ./pipeline/build.sh      # -> pipeline/out/wa.pmtiles
+  PY="$PWD/.venv/bin/python" ./pipeline/build.sh      # -> pipeline/out/wa-south.pmtiles, wa-north.pmtiles
   ```
 - **Relief pack** (`pip install pillow pmtiles`): `python3 pipeline/scripts/build_relief.py pipeline/out/wa-relief.pmtiles`
 - **Refresh bundled data:** `fetch_zones.py pipeline/build/zones.geojson`, `fetch_hazards.py` and `fetch_places.py`
@@ -214,7 +219,7 @@ branding/    Logo; make_icon.py writes the launcher icons
   **publish** is ticked.
 - **Planner:** `python3 web/build.py`, test with `node web/test.mjs`, publish with `gh workflow run planner.yml -f deploy=true`.
 
-Outside the detailed areas the 250 m grid is smoothed before contouring: it looks better but adds no detail.
+Outside the detailed areas (`REGIONS` in `pipeline/scripts/build_metro.py`) the 250 m grid is smoothed before contouring: it looks better but adds no detail.
 
 ### Signing
 

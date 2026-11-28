@@ -96,6 +96,7 @@
     get: (k) => idb.run('readonly', (s) => s.get(k)),
     put: (k, v) => idb.run('readwrite', (s) => s.put(v, k)),
     del: (k) => idb.run('readwrite', (s) => s.delete(k)),
+    keys: () => idb.run('readonly', (s) => s.getAllKeys()),
   };
 
   const protocol = new pmtiles.Protocol();
@@ -113,36 +114,56 @@
     getKey() { return this.key; }
     async getBytes(offset, length) { return { data: await this.blob.slice(offset, offset + length).arrayBuffer() }; }
   }
-  const files = { chart: null, relief: null };   // { name, size, archive, key, header }
-  let reader = null, serial = 0;
+  // Chart sections (vector), by section id ("wa-south"; "wa" is the single chart from before sections), and the
+  // reef relief pack (raster). Each: { name, size, archive, key, header, title }.
+  const files = { charts: {}, relief: null };
+  const hasChart = () => Object.keys(files.charts).length > 0;
+  const chartIds = () => Object.keys(files.charts).sort();
+  let reader = null, serial = 0;   // reader: all the chart sections together (ChartSet), null with none
+  const chartStore = (id) => `chart:${id}`;
 
   async function useFile(blob, name) {
     const key = `f${++serial}`;
     const archive = new pmtiles.PMTiles(new BlobSource(blob, key));
     let header;
     try { header = await archive.getHeader(); } catch (e) { throw new Error("that isn't a .pmtiles chart file (if it's a zip, unzip it first)"); }
-    const kind = header.tileType === 1 ? 'chart' : 'relief';
     protocol.add(archive);
-    files[kind] = { name, size: blob.size, archive, key, header };
-    if (kind === 'chart') {
-      reader = new C.ChartReader(async (z, x, y) => { const t = await archive.getZxy(z, x, y); return t && t.data; }, header.maxZoom);
-      const r0 = reader;
-      archive.getMetadata().then((m) => { r0.hasSource = (m.vector_layers || []).some((l) => l.id === 'source'); }, () => {});
-    }
-    return kind;
+    const f = { name, size: blob.size, archive, key, header };
+    if (header.tileType !== 1) { files.relief = f; return { kind: 'relief' }; }
+    const meta = await archive.getMetadata().catch(() => ({}));
+    const id = C.chartSection(meta);
+    f.title = meta.description || (id === 'wa' ? 'Western Australia (single chart)' : id);
+    files.charts[id] = f;
+    reader ??= new C.ChartSet();
+    reader.set(id, new C.ChartReader(async (z, x, y) => { const t = await archive.getZxy(z, x, y); return t && t.data; }, header.maxZoom,
+      C.chartHasSource(meta)), [header.minLon, header.minLat, header.maxLon, header.maxLat]);
+    return { kind: 'chart', id };
+  }
+  /** Forget a chart section here and in the browser's storage. */
+  async function dropChart(id) {
+    delete files.charts[id];
+    if (reader) { reader.remove(id); if (!reader.size) reader = null; }
+    try { await idb.del(chartStore(id)); if (id === 'wa') await idb.del('chart'); } catch (e) { /* nothing stored */ }
   }
   async function openChartFile(file) {
-    const kind = await useFile(file, file.name);
+    const { kind, id } = await useFile(file, file.name);
+    // A section replaces any it overlaps: "wa-south" the old single "wa" chart, and the other way round.
+    const replaced = kind === 'chart' ? chartIds().filter((o) => o !== id && C.sectionsClash(o, id)) : [];
+    for (const o of replaced) await dropChart(o);
     let kept = true;
-    try { await idb.put(kind, { name: file.name, blob: file }); } catch (e) { kept = false; }
+    try { await idb.put(kind === 'chart' ? chartStore(id) : 'relief', { name: file.name, blob: file }); } catch (e) { kept = false; }
     rebuildStyle(); chartChanged();
     if (kind === 'chart') {
-      const h = files.chart.header, c = map.getCenter();
-      if (c.lng < h.minLon || c.lng > h.maxLon || c.lat < h.minLat || c.lat > h.maxLat) map.jumpTo({ center: [115.6, -32.0], zoom: 8 });
+      const h = files.charts[id].header, c = map.getCenter();
+      if (c.lng < h.minLon || c.lng > h.maxLon || c.lat < h.minLat || c.lat > h.maxLat) {
+        map.fitBounds([[h.minLon, h.minLat], [h.maxLon, h.maxLat]], { padding: 20, maxZoom: 8 });
+      }
     }
-    toast((kind === 'chart' ? 'Chart imported' : 'Reef relief imported') + (kept ? '' : ". This browser couldn't keep it, so you'll need to open it again next time."));
+    toast((kind === 'chart' ? `Chart imported: ${files.charts[id].title}` : 'Reef relief imported') +
+      (replaced.length ? `. It replaces ${replaced.map((o) => o === 'wa' ? 'the older single WA chart' : o).join(' and ')}` : '') +
+      (kept ? '' : ". This browser couldn't keep it, so you'll need to open it again next time."));
   }
-  const chartChanged = () => { $('welcome').hidden = !!files.chart; windChanged(); };
+  const chartChanged = () => { $('welcome').hidden = hasChart(); windChanged(); };
 
   // ---- Layers (MapLayers.kt: the same names, defaults and opacities) ------------------------------------------------------------------------
   const L = (id, prop, base) => ({ id, prop, base });
@@ -153,7 +174,7 @@
       ['depth', 'Depth shading', true, [L('water-fill', 'fill-opacity', 1), L('depth-fill', 'fill-opacity', 1)]],
       ['contours', 'Contours', true, [L('contour', 'line-opacity', 0.8)]],
       ['contour_labels', 'Depth labels', true, [L('contour-label', 'text-opacity', 1)]],
-      ['land', 'Land', true, [L('land', 'fill-opacity', 1)]],
+      ['land', 'Land', true, [L('land', 'fill-opacity', 1), L('coast', 'line-opacity', 1)]],
       ['hazards', 'Marks & hazards', true, [L('hazards', 'icon-opacity', 1), L('hazards-label', 'text-opacity', 1)]],
       ['places', 'Place names', true, [L('places', 'text-opacity', 1), L('places', 'icon-opacity', 1)]],
     ]],
@@ -181,15 +202,19 @@
     // How much satellite shows: on but at 0% is the same as off.
     const satState = layerState('satellite', false);
     const sat = satState.on ? satState.pct / 100 : 0;
+    const copies = (map.getStyle()?.layers || []).map((l) => l.id).filter((id) => id.includes('@'));
     for (const [, group] of LAYERS) for (const [key, , def, parts] of group) {
       const s = layerState(key, def);
       // As satellite fades in, depth shading fades to 40% and the coarse land polygons fade out.
       const show = s.on && !(key === 'land' && sat >= 1);
       const f = (s.pct / 100) * (key === 'depth' ? 1 - 0.6 * sat : key === 'land' ? 1 - sat : 1);
       for (const p of parts) {
-        if (!map.getLayer(p.id)) continue;
-        map.setLayoutProperty(p.id, 'visibility', show ? 'visible' : 'none');
-        map.setPaintProperty(p.id, p.prop, p.base * f);
+        // A chart layer has a copy per chart section ("depth-fill@wa-south").
+        for (const id of [p.id, ...copies.filter((c) => c.startsWith(`${p.id}@`))]) {
+          if (!map.getLayer(id)) continue;
+          map.setLayoutProperty(id, 'visibility', show ? 'visible' : 'none');
+          map.setPaintProperty(id, p.prop, p.base * f);
+        }
       }
     }
   }
@@ -208,14 +233,18 @@
     const att = s.sources.chart.attribution;
     const tiles = (f) => ({ tiles: [`pmtiles://${f.key}/{z}/{x}/{y}`], minzoom: f.header.minZoom, maxzoom: f.header.maxZoom,
       bounds: [f.header.minLon, f.header.minLat, f.header.maxLon, f.header.maxLat] });
+    // One source per chart section, and each chart layer once per section ("depth-fill@wa-south"), side by side so
+    // the style's drawing order holds. Sections don't overlap, so each place is drawn once.
+    const ids = chartIds();
+    delete s.sources.chart;
+    ids.forEach((id, i) => { s.sources[`chart-${id}`] = { type: 'vector', ...tiles(files.charts[id]), ...(i ? {} : { attribution: att }) }; });
     const layers = [];
     for (const l of s.layers) {
-      if (l.source === 'chart' && !files.chart) continue;
-      layers.push(l);
-      if (l.id === 'land') layers.push({ id: 'relief', type: 'raster', source: 'relief', paint: { 'raster-opacity': 0.9 } });
+      if (l.source === 'chart') for (const id of ids) layers.push({ ...l, id: `${l.id}@${id}`, source: `chart-${id}` });
+      else layers.push(l);
+      if (l.id === 'land' && ids.length) layers.push({ id: 'relief', type: 'raster', source: 'relief', paint: { 'raster-opacity': 0.9 } });
     }
-    if (files.chart) s.sources.chart = { type: 'vector', ...tiles(files.chart), attribution: att }; else delete s.sources.chart;
-    if (files.chart) {
+    if (hasChart()) {
       const credit = 'Bathymetry imagery © WA Department of Transport (CC BY 4.0)';
       s.sources.relief = files.relief ? { type: 'raster', tileSize: 256, ...tiles(files.relief), attribution: credit }
         : { type: 'raster', tileSize: 256, tiles: [RELIEF_ONLINE], minzoom: 10, maxzoom: 18, bounds: [112, -36, 129.5, -13], attribution: credit };
@@ -400,10 +429,11 @@
   };
 
   // ---- Files in and out ---------------------------------------------------------------------------------------------
-  function pickFile(accept, fn) {
+  /** many: let several files be chosen (chart sections); fn is called for each, one after the other. */
+  function pickFile(accept, fn, many = false) {
     const f = $('file');
-    f.value = ''; f.accept = accept;
-    f.onchange = () => { if (f.files[0]) fn(f.files[0]); };
+    f.value = ''; f.accept = accept; f.multiple = many;
+    f.onchange = async () => { for (const x of [...f.files].slice(0, many ? 20 : 1)) await fn(x); };
     f.click();
   }
   async function download(name, text, type) {
@@ -425,11 +455,14 @@
   const mb = (n) => `${Math.round(n / 1e6)} MB`;
   // iOS greys out files it has no type for, and it has none for .pmtiles.
   const CHART_ACCEPT = IOS ? '' : '.pmtiles,application/octet-stream,application/vnd.pmtiles';
-  const chooseChart = () => pickFile(CHART_ACCEPT, (f) => openAny(f));
+  const chooseChart = () => pickFile(CHART_ACCEPT, (f) => openAny(f), true);
   async function removeFile(kind) {
-    if (!await confirmBox(null, `Remove the ${kind === 'chart' ? 'chart' : 'reef relief'} from this browser? Your original file isn't touched.`, 'Remove')) return;
-    files[kind] = null; if (kind === 'chart') reader = null;
-    try { await idb.del(kind); } catch (e) { /* nothing stored */ }
+    const what = kind === 'relief' ? 'the reef relief' : `the chart ${files.charts[kind].title}`;
+    if (!await confirmBox(null, `Remove ${what} from this browser? Your original file isn't touched.`, 'Remove')) return;
+    if (kind === 'relief') {
+      files.relief = null;
+      try { await idb.del('relief'); } catch (e) { /* nothing stored */ }
+    } else await dropChart(kind);
     rebuildStyle(); chartChanged();
   }
   async function openAny(file) {
@@ -594,7 +627,7 @@
   let checking = null;
   async function checkRoute() {
     if (state.plan.waypoints.length < 2) { toast('Add at least two waypoints'); return; }
-    if (!reader) { toast('No chart loaded. Tap ☰ → Charts & updates to import wa.pmtiles.'); return; }
+    if (!reader) { toast('No chart loaded. Tap ☰ → Charts & updates to import a chart (wa-south.pmtiles, wa-north.pmtiles).'); return; }
     if (checking) checking.stop = true;
     const job = { stop: false };
     checking = job;
@@ -612,7 +645,7 @@
       if (!res.length) rows.text(`No land, shallow water (< ${setting('safety_m')} m), charted hazards or no-fishing zones found on the route.`);
       for (const x of res) rows.view(el('button.issue', { type: 'button', onclick: () => { setData('issue', [point(x.at, {})]); unfollow(); map.easeTo({ center: [x.at.lon, x.at.lat], zoom: Math.max(map.getZoom(), 14) }); } },
         el(`span.tag.${x.level}`, {}, { stop: '⛔', warn: '⚠', info: 'ℹ' }[x.level]), el('span', {}, x.text)));
-      rows.note('Depths are survey data around Perth and a 250 m model elsewhere, measured from about mean sea level: expect less water at low tide. Small reefs, rocks and bars can be missed. Check official charts.');
+      rows.note('Depths are survey data around the South West\'s harbours, a 30 m model over the shelf from Kalbarri to Cape Leeuwin and a 250 m model elsewhere, measured from about mean sea level: expect less water at low tide. Small reefs, rocks and bars can be missed. Check official charts.');
     }, { onClose: () => setData('issue', []) });
   }
 
@@ -776,7 +809,8 @@
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => {
     e.preventDefault(); dragDepth = 0; document.body.classList.remove('drop');
-    const f = e.dataTransfer.files[0]; if (f) openAny(f);
+    // Several chart sections can come at once; a backup or GPX file comes alone.
+    (async () => { for (const f of [...e.dataTransfer.files].slice(0, 20)) await openAny(f); })();
   });
 
   // %%MODULES%%
@@ -792,12 +826,15 @@
   // Installed from the website: work offline, and keep the chart from being cleared.
   if ((location.protocol === 'https:' || location.hostname === 'localhost') && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   (async () => {
-    for (const kind of ['chart', 'relief']) {
-      try { const f = await idb.get(kind); if (f) await useFile(f.blob, f.name); } catch (e) { /* not kept, or storage is blocked */ }
+    // The chart sections ("chart:<id>"), the single chart older versions kept ("chart"), and the relief.
+    let keys = [];
+    try { keys = (await idb.keys()).filter((k) => k === 'chart' || k === 'relief' || String(k).startsWith('chart:')); } catch (e) { /* storage is blocked */ }
+    for (const k of keys) {
+      try { const f = await idb.get(k); if (f) await useFile(f.blob, f.name); } catch (e) { /* not kept */ }
     }
-    if (files.chart || files.relief) rebuildStyle();
+    if (hasChart() || files.relief) rebuildStyle();
     chartChanged();
-    if (files.chart && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    if (hasChart() && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     resumeGps();
     updateScaleBar();
     aisChanged();

@@ -296,11 +296,14 @@
 
   // ---- Charts & updates ---------------------------------------------------------------------------------------------------------------
   async function showCharts() {
-    const info = (kind, none) => (files[kind] ? `${files[kind].name} · ${mb(files[kind].size)}` : none);
+    const ids = chartIds();
+    const charts = ids.length ? ids.map((id) => `${files.charts[id].title}: ${files.charts[id].name} · ${mb(files.charts[id].size)}`).join('\n') : 'none opened yet';
+    const relief = files.relief ? `${files.relief.name} · ${mb(files.relief.size)}` : 'not opened: shows online instead (needs internet)';
     await dialog('Charts & updates', (close) => [
-      el('p.msg', {}, `Chart: ${info('chart', 'not opened yet')}\nReef relief: ${info('relief', 'not opened: shows online instead (needs internet)')}`),
-      el('p.small', {}, `The chart (wa.pmtiles) and reef relief (wa-relief.pmtiles) come with each ChompChamp release. They're kept in this browser, so you only open them once. A new chart needs opening again.`),
-      actionList(close, [['Open .pmtiles file…', chooseChart], files.chart ? ['Remove the chart from this browser', () => removeFile('chart'), true] : null,
+      el('p.msg', {}, `Charts:\n${charts}\nReef relief: ${relief}`),
+      el('p.small', {}, `Each ChompChamp release has the chart in sections: wa-south.pmtiles (Kalbarri to Esperance and the SA border) and wa-north.pmtiles (Shark Bay to the Kimberley). Open the ones you need; they show together. The reef relief is wa-relief.pmtiles. They're kept in this browser, so you only open them once. A new chart needs opening again.`),
+      actionList(close, [['Open .pmtiles file…', chooseChart],
+        ...ids.map((id) => [`Remove ${files.charts[id].title} from this browser`, () => removeFile(id), true]),
         files.relief ? ['Remove the reef relief from this browser', () => removeFile('relief'), true] : null,
         ['Latest release (charts and the Android app)', () => open('https://github.com/wufle/chompchamp/releases/latest', '_blank', 'noopener')]]),
       el('p.small', {}, (location.protocol === 'https:' ? 'This planner updates itself from the website when you\'re online.' : 'This planner is a file: get a newer one from the latest release, or use the website, which updates itself.') + ` Planner ${DATA.version}.`)],
@@ -308,7 +311,7 @@
   }
   function showAbout() {
     dialog('ChompChamp', [el('img.logo', { src: $('logo').src, alt: '', width: 64, height: 64 }),
-      `Planner ${DATA.version}\nChart: ${files.chart ? `${files.chart.name} · ${mb(files.chart.size)}` : 'not opened'}\n\nFree offline fishing chartplotter for Western Australia. ` +
+      `Planner ${DATA.version}\nCharts: ${hasChart() ? chartIds().map((id) => `${id} · ${mb(files.charts[id].size)}`).join(', ') : 'not opened'}\n\nFree offline fishing chartplotter for Western Australia. ` +
       'Source code, data credits and licences are on GitHub.',
       el('p.small', {}, 'Your routes, marks, trips and catches are kept in this browser only: clearing its data deletes them, so export a backup now and then.'),
       el('a.link', { href: 'https://github.com/wufle/chompchamp', target: '_blank', rel: 'noopener noreferrer' }, 'github.com/wufle/chompchamp'),

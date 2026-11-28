@@ -27,7 +27,7 @@ README.md covers features, signing, data sources/licences and zone classificatio
 There is no Java, Android SDK, GDAL or tippecanoe on the dev machine, so **CI is the compiler**:
 
 - Push to `android/**` -> `android.yml` -> artifact `chompchamp-apk` (7 days). Add `[skip ci]` if no build is needed.
-- `gh workflow run chart-data.yml -f publish=false` -> artifact `wa` (`wa.pmtiles`).
+- `gh workflow run chart-data.yml -f publish=false` -> artifact `charts` (one `<section>.pmtiles` per chart section).
 - `gh workflow run relief-data.yml -f publish=false` -> artifact `wa-relief`.
 - Check a build: `gh run view <id> --log-failed | grep -E " e: |error:"`.
 
@@ -48,7 +48,7 @@ When reporting, say what was tested on the tablet and what wasn't. If it wasn't 
 Pipeline Python can be tested locally: `uv venv` + `pipeline/requirements.txt` in a scratch directory,
 then plot the GeoJSON and look at it before spending CI time.
 
-App changes need a new APK; chart changes need a rebuilt `wa.pmtiles` that the user re-imports. Tell the
+App changes need a new APK; chart changes need rebuilt chart sections that the user re-imports. Tell the
 user which they need. The style must also cope with older charts that lack a new source layer.
 
 ## App (`android/app/src/main/java/au/chompchamp/`)
@@ -74,7 +74,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `Tides.kt`, `TideChartView.kt` | Tide prediction on the device from `assets/tides.json` (EOT20 constituents from `fetch_tides.py`); the Wind & tide panel is in `MainActivity` |
 | `Places.kt`, `PlacesPanel.kt` | Place names from `assets/places.geojson`: map labels (shown by rank and zoom) and the Search places panel |
 | `SettingsPanel.kt`, `Settings.kt`, `Appearance.kt` | Docked panel (Layers, Display); behaviour options; size, opacity, palette |
-| `ChartReader.kt` | Land, depth and zones at a point, read from `wa.pmtiles` (mirrors the planner's `ChartReader`) |
+| `ChartReader.kt`, `ChartSet.kt` | Land, depth and zones at a point, read from one chart file; all the installed chart sections together (mirror the planner's `ChartReader`, `ChartSet`) |
 | `Navigator.kt`, `Geo.kt` | Guidance, drift, track; geodesy and formatting |
 | `Storage.kt`, `UserData.kt`, `Photos.kt` | JSON persistence; backup/GPX; mark photos (not in backups yet) |
 
@@ -85,7 +85,7 @@ bundled `assets/glyphs` (from `pipeline/fetch_glyphs.sh`) and adds saved offline
 
 Gotchas:
 
-- Depth estimates and zone alerts read `wa.pmtiles` directly with `ChartReader` (off the main thread for each fix),
+- Depth estimates and zone alerts read the chart sections directly with `ChartSet` (off the main thread for each fix),
   falling back to `queryRenderedFeatures` if the file can't be read. The route check and tapping a zone still use
   rendered features, so only work for what is on screen. Layers marked `queried` in `MapLayers` are hidden with
   opacity 0, never `visibility: none`.
@@ -141,24 +141,34 @@ right-clicks.
 1. `fetch_zones.py`: fishing closures and marine parks. Classify by **schedule heading**, not order title
    (marine park orders ban fishing park-wide, then allow it back by schedule).
 2. `build_bathy.sh`: statewide AusBathyTopo 250 m bands, contours and land.
-3. `build_metro.py REGION`: detailed areas in `REGIONS`, from DoT 5 m grids and soundings with OpenStreetMap coast. `metro`:
-   Two Rocks to Preston Beach (Perth, Cockburn Sound, Swan/Canning, Mandurah, Peel–Harvey). `kalbarri`: Kalbarri to Horrocks,
-   also using LiDAR and multibeam cells from AusBathyTopo 30m (Perth) 2026, read in windows from the zip online (it stops at
-   28 S). `dongara`: Cliff Head to Seven Mile Beach; `lidar_first` lets LiDAR win over interpolated soundings (they agree
-   to ~0.5 m), keeping soundings over 1 m shallower. At sea, sparse soundings fade into the background grid over `sea_gap_m`. Never invents depths for rivers;
-   smoothing is shoal-biased. `CHART_DEBUG_TIF=z.tif` saves the final grid to look at.
+3. `build_metro.py REGION` (`--list` names them): detailed areas in `REGIONS`, from Kalbarri and the Abrolhos round to
+   Esperance. Detail boxes (~10 m) sit on DoT 5 m grids and soundings with OpenStreetMap coast; shelf boxes (~25 m,
+   `shelf=True`) cover the shelf between them and leave the detail boxes out. Also LiDAR and multibeam cells from
+   AusBathyTopo 30m (Perth) 2026 (28 to 34 S, west of 116 E, read in windows from the zip online), and AusSeabed survey
+   grids (`SURVEYS`: downloaded zips, the shallower wins where two overlap). Every box uses every survey and the 30 m
+   grid where they reach, so neighbouring boxes fade into the same surface where they meet. DoT soundings are in MGA zone 49 (Abrolhos),
+   50 or 51 (Esperance, Hopetoun): `read_points` picks the zone that lands them in the box. `lidar_first` lets LiDAR win
+   over interpolated soundings (logged agreement ~0.1 m median), keeping soundings over 1 m shallower. At sea, sparse
+   soundings fade into the background grid over `sea_gap_m`. Boxes fade into the 250 m chart at the outside edge and
+   into a shared reference surface where two boxes meet, so they join. Never invents depths for rivers; smoothing is
+   shoal-biased. `CHART_DEBUG_TIF=z.tif` saves the final grid to look at. Outputs go to `build/detail/`, with
+   `<region>_check.json` (measured depths for `check_chart.mjs`).
 4. `clip_metro.py`: cuts the detailed boxes out of the statewide layers.
-5. `build_tiles.sh`: tippecanoe and tile-join into `out/wa.pmtiles` (layers: depth, land, water, contour, zones, source).
+5. `split_sections.py` + `build_tiles.sh`: cut everything at the section lines (`sections.py`: `wa-south`, `wa-north`; later
+   states add sections), then tippecanoe and tile-join into `out/<section>.pmtiles` (layers: depth, land, water, contour,
+   zones, source), named "ChompChamp chart <section>" in the metadata. The app and planner load any set of sections side
+   by side: a source per section and each chart layer copied as `<layer>@<section>`; a section replaces any it overlaps
+   (the older single `wa.pmtiles` is section `wa`). Each detailed area must lie inside one section.
    `source` says where each depth came from: `src` text, `acc` 1 good .. 4 rough (background grid), 0 no survey, and `near`
    (metres to the nearest measured depth). Made per ~50 m cell by `source_layer()`; outside the boxes one polygon from
    `clip_metro.py`. The app (`ChartReader.sourceLines`) and planner (`sourceLines`) word it the same way.
 
-6. `check_points.py` + `check_chart.mjs`: sample the source grid in every depth band and compare with the finished
-   chart, failing the build on a mismatch. (Once, everything over 1000 m deep shipped as land.) Always check a chart
+6. `check_points.py` + `check_chart.mjs`: sample the source grid in every depth band (and the measured depths in every
+   detailed area) and compare with the finished chart, failing the build on a mismatch. (Once, everything over 1000 m deep shipped as land.) Always check a chart
    against the source grid, not just against itself.
 
 `fetch_hazards.py`, `fetch_places.py`, `fetch_tides.py`, `fetch_limit_areas.py`, `build_species_images.py` and `build_relief.py` run separately; all but the last refresh bundled assets.
 
-Heights are mean sea level (AusBathyTopo) or AHD (DoT), not low-tide chart datum.
+Heights are mean sea level (AusBathyTopo, AusSeabed) or AHD (DoT), not low-tide chart datum.
 DoT files: `https://s3-ap-southeast-2.amazonaws.com/transport.wa/Bathymetry/{Rasters,PointData}/`.
 Requests to outside services use the User-Agent `chompchamp-pipeline/0.1`, with no personal details.
