@@ -33,8 +33,9 @@ There is no Java, Android SDK, GDAL or tippecanoe on the dev machine, so **CI is
 Bump `versionCode` and `versionName` in `android/app/build.gradle.kts` for every APK the user will install.
 A `-tempkey` filename means the signing secrets were missing, and it won't update an installed app.
 
-The Android app has no automated tests. When reporting, say what was run on a device and what wasn't; if the app
-wasn't run, say so. Screenshots from a device show where it is: keep them out of the repo and artifacts.
+Plain-Kotlin logic (no Android classes, like `Geo`) has JVM unit tests in `app/src/test`, run in CI by
+`testReleaseUnitTest`; keep them in step with `web/test.mjs`. The rest of the app has no automated tests. When
+reporting, say what was run on a device and what wasn't; if the app wasn't run, say so. Screenshots from a device show where it is: keep them out of the repo and artifacts.
 Pipeline Python can be tested locally: `uv venv` + `pipeline/requirements.txt` in a scratch directory,
 then plot the GeoJSON and look at it before spending CI time.
 

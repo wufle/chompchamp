@@ -60,4 +60,6 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.exifinterface:exifinterface:1.3.7")
+    // Plain-Kotlin logic only (Geo), run on the JVM in CI: no device needed.
+    testImplementation("junit:junit:4.13.2")
 }
