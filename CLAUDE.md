@@ -4,7 +4,7 @@ Offline Android fishing chartplotter (a basic ECDIS) for Western Australia, buil
 Kotlin + MapLibre Native app in `android/`; Python/GDAL/tippecanoe chart pipeline in `pipeline/`.
 README.md covers features, signing, data sources/licences and zone classification.
 
-## Rules from the owner
+## Project rules
 
 - **Never publish a release unless asked.** No `gh release create`, and no data workflow with
   `publish=true`. Normal pushes and artifact-only builds are fine.
@@ -20,7 +20,6 @@ README.md covers features, signing, data sources/licences and zone classificatio
 - **Free data only, and it must work offline** once imported. Check the licence and add the source to
   the README table and the style/tile attribution.
 - The signing key is kept outside the repo. Don't read, move or commit it.
-- **Don't test on the tablet unless the owner asks** for that task. Don't run `adb` or connect to it otherwise.
 
 ## Building
 
@@ -34,17 +33,8 @@ There is no Java, Android SDK, GDAL or tippecanoe on the dev machine, so **CI is
 Bump `versionCode` and `versionName` in `android/app/build.gradle.kts` for every APK the user will install.
 A `-tempkey` filename means the signing secrets were missing, and it won't update an installed app.
 
-The Android app has no automated tests. When the owner asks, it can be tested on their tablet (Android 15) over
-wireless `adb`:
-
-- Run `adb devices` first. If the tablet isn't listed, ask for the address on its Wireless debugging screen and
-  `adb connect` to it (the port changes; pairing is remembered). Don't put its address in the repo.
-- Check the tablet isn't in use, then install the CI APK with `adb install -r`. It must be signed with the official key.
-- Drive it with `input tap` and `uiautomator dump`, look with `exec-out screencap -p`, and read `logcat -b crash`.
-  Put back anything you move or change. Screenshots show the owner's position, so keep them out of the repo and artifacts.
-- The app isn't debuggable, so `run-as` doesn't work. Charts go in `/sdcard/Download`, then import them in the app.
-
-When reporting, say what was tested on the tablet and what wasn't. If it wasn't tested, say the app wasn't run.
+The Android app has no automated tests. When reporting, say what was run on a device and what wasn't; if the app
+wasn't run, say so. Screenshots from a device show where it is: keep them out of the repo and artifacts.
 Pipeline Python can be tested locally: `uv venv` + `pipeline/requirements.txt` in a scratch directory,
 then plot the GeoJSON and look at it before spending CI time.
 
@@ -62,7 +52,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `MarkGroups.kt`, `MarksPanel.kt` | Mark groups: storage; show/hide panel and bulk edits. Group "" = Ungrouped |
 | `Trips.kt`, `TripsPanel.kt`, `SpeedChartView.kt` | Trips, stats, catch log storage and export; docked panel; speed chart |
 | `CatchDialogs.kt`, `CatchLimits.kt`, `TrackService.kt` | Catch entry and viewing; bag/size checks for a catch (warns before keeping); foreground service for recording with the screen off |
-| `Ais.kt` | Vessels from Open Waters AIS (polling, parsing, map layers). Never store or export its data (AISHub terms). Its User-Agent carries the repo link, which the owner approved and Open Waters requires from 2027 |
+| `Ais.kt` | Vessels from Open Waters AIS (polling, parsing, map layers). Never store or export its data (AISHub terms). Its User-Agent carries the repo link, which Open Waters requires from 2027 |
 | `BagLimits.kt`, `BagLimitsPanel.kt` | Bag and size limits: data and area lookup; docked searchable panel |
 | `OfflineAreas.kt`, `OfflinePanel.kt` | Save online imagery (satellite, reef relief) for a box as MBTiles, one file per area and layer, never written after; docked panel |
 | `Updater.kt` | Checks the latest GitHub release, downloads with DownloadManager, installs the APK or imports the chart |
@@ -132,7 +122,7 @@ unversioned: some browsers tie saved data to it. Put text on the page with `text
 `node web/test.mjs`, and in headless Chromium (available locally; emulate a phone with touch for the iPhone layout)
 before calling it done. Bump `web/VERSION` for each release.
 
-The website is only published when the owner asks, like a release: `gh workflow run planner.yml -f deploy=true`.
+The website is only published on request, like a release: `gh workflow run planner.yml -f deploy=true`.
 GPS only works there (https), not from a file. Touch has no right-click or hover: hold the map where a computer
 right-clicks.
 

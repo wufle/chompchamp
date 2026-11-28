@@ -120,7 +120,8 @@ class Updater(
         val offered = r.charts.map { section(it) }.toSet()
         return host.charts.sections().all { it.id !in offered && ChartSet.clash(it.id, id) }
     }
-    private fun chartUpdate(r: Release) = r.charts.any { installed(it) && !hasFile(it, host.charts.file(section(it))) }
+    /** For the automatic check: a chart that's installed has changed, or sections replace the chart that's installed. */
+    private fun chartUpdate(r: Release) = !host.charts.isEmpty() && r.charts.any { chartWanted(r, it) }
 
     /** Menu: check now and show the result. */
     fun checkNow() {
@@ -163,6 +164,10 @@ class Updater(
             appNewer(r) -> "App: ${r.version} is ready (you have $installedVersion)."
             newer(installedVersion, r.version) -> "App: you have $installedVersion, newer than the latest release."
             else -> "App: $installedVersion is up to date."
+        }
+        val offered = r.charts.map { section(it) }
+        for (s in host.charts.sections()) {
+            if (s.id !in offered && offered.any { ChartSet.clash(s.id, it) }) lines += "Chart ${s.title}: replaced by the sections below."
         }
         for (a in r.charts) {
             val t = ChartSet.title(section(a))

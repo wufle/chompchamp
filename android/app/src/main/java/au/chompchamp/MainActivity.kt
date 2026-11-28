@@ -2816,7 +2816,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     (if (it.high) "High  " else "Low   ") + fmt.format(Date(it.time)) + String.format(Locale.US, "   %+.2f m", it.metres)
                 })
                 rows.note("Heights are above mean sea level, the same level as the chart's depths, so the water is about " +
-                    "chart depth + tide. A global model (EOT20, CC BY 4.0) worked out on this tablet: roughly ±0.1–0.2 m " +
+                    "chart depth + tide. A global model (EOT20, CC BY 4.0) worked out on this device: roughly ±0.1–0.2 m " +
                     "and a few minutes on the open coast. Not right inside rivers and estuaries (Swan, Peel–Harvey), and " +
                     "weather (wind, pressure) can move the sea by more than the tide here.")
             }
