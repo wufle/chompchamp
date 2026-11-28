@@ -107,6 +107,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var windView: WindView
     private lateinit var waveView: WaveView
     private lateinit var windCredit: TextView
+    /** The Measure tool (EBL / VRM) in Chart mode, while it's open. */
+    private var measure: Measure? = null
+    private lateinit var measureView: MeasureView
     /** The wind time picked on the Wind & tide panel, or null for now. */
     private var windTime: Long? = null
     /** Tide predictions; null if the asset couldn't be read. */
@@ -305,12 +308,14 @@ class MainActivity : AppCompatActivity(), LocationListener {
         layers.onReset = { showLayersPanel(); updateAis() }
         layers.onToggled = { if (it == MapOverlay.AIS) updateAis(); if (it == MapOverlay.WIND || it == MapOverlay.WAVES) updateWind() }
         setUpWind()
+        setUpMeasure()
         // Back closes the settings panel / layout editor before leaving the app.
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
                     panel.isOpen -> panel.hide()
                     fields.editing -> setEditing(false)
+                    measure != null -> closeMeasure()
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
                 }
             }
@@ -330,7 +335,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 .target(LatLng(-32.0, 115.6)) // Perth / Rottnest
                 .zoom(8.0)
                 .build()
-            m.addOnCameraMoveListener { updateScaleBar(); if (waveView.showing) waveView.invalidate() }
+            m.addOnCameraMoveListener {
+                updateScaleBar()
+                if (waveView.showing) waveView.invalidate()
+                if (measure != null) measureView.invalidate()
+            }
             m.addOnCameraIdleListener { updateScaleBar(); offlinePanel.onCameraIdle(); fetchWindForView() }
             m.addOnMapClickListener { p -> onMapTap(p); true }
             m.addOnMapLongClickListener { p -> onMapLongPress(p); true }
@@ -368,6 +377,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (fields.editing) setEditing(false)
         mode = m
         movingWaypoint = null
+        if (m != AppMode.CHART) closeMeasure(refresh = false)
         updateModeLabel()
         fields.mode = m
         val lc = map?.locationComponent?.takeIf { locationActive }
@@ -449,7 +459,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val actions: List<ModeAction>
         val summary: String
         when (mode) {
-            AppMode.CHART -> { modePanel.visibility = View.GONE; placeScaleBar(); return }
+            AppMode.CHART -> {
+                val ms = measure
+                if (ms == null && !look.showMeasureButton) { modePanel.visibility = View.GONE; placeScaleBar(); return }
+                summary = ms?.summary(lastFix?.takeIf { it.hasSpeed() }?.let { it.speed * Geo.KN_PER_MS }).orEmpty()
+                actions = if (ms == null) listOf(
+                    ModeAction(R.drawable.ic_ruler, "Measure", "Measure bearing and distance (EBL / VRM)") { openMeasure() },
+                ) else listOf(
+                    ModeAction(R.drawable.ic_my_location, "Boat", "Measure from the boat", active = ms.fromBoat) { measureFromBoat() },
+                    ModeAction(R.drawable.ic_ring, "Ring", if (look.measureRing) "Hide the range ring" else "Show the range ring",
+                        active = look.measureRing) {
+                        look.measureRing = !look.measureRing
+                        measureView.showRing = look.measureRing
+                        refreshModePanel()
+                    },
+                    ModeAction(R.drawable.ic_close, "Done", "Close Measure") { closeMeasure() },
+                )
+            }
             AppMode.ROUTE -> {
                 summary = routeSummary()
                 actions = listOf(
@@ -493,6 +519,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         modePanel.visibility = if (panel.isOpen) View.GONE else View.VISIBLE
         modeSummary.text = summary
+        modeSummary.visibility = if (summary.isEmpty()) View.GONE else View.VISIBLE
         placeScaleBar()
 
         // Same size as the layers and position buttons; wraps to a second row if they don't fit.
@@ -1950,6 +1977,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 updateModeLabel()
                 refreshDisplayPanel()
             }
+            if (mode == AppMode.CHART) rows.actionRow("Measure button", if (look.showMeasureButton) "On" else "Off") {
+                look.showMeasureButton = !look.showMeasureButton
+                if (!look.showMeasureButton) closeMeasure() else refreshModePanel()
+                refreshDisplayPanel()
+            }
             if (mode == AppMode.FISH) rows.actionRow("Bag limits button", if (look.showBagButton) "On" else "Off") {
                 look.showBagButton = !look.showBagButton
                 updateBagButton()
@@ -2069,6 +2101,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
             background = look.surfaceBg(bgAlpha, 22f * scale)
         }
         modeSummary.background = look.surfaceBg(bgAlpha, 14f)
+        if (::measureView.isInitialized) {
+            measureView.scale = look.measureScale
+            measureView.alpha = look.measureAlpha
+        }
         modeSummary.textSize = 13f * scale
         (modePanel.layoutParams as FrameLayout.LayoutParams).apply {
             marginStart = size + (20 * dp).toInt()
@@ -2509,6 +2545,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lookUpHere(pos)   // depth field and zone alerts, also with the screen off
         updateBanner()
         if (started && (mode == AppMode.NAVIGATE || mode == AppMode.FISH)) refreshModePanel()
+        if (started && measure != null) { measureView.invalidate(); refreshModePanel() }
         if (started) bagPanel.moved()
     }
 
@@ -2585,6 +2622,61 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun estimateDepthAt(p: LatLng): String {
         chartAt(p.latitude, p.longitude)?.let { return depthOf(it) }
         return renderedDepthAt(p)
+    }
+
+    // ---- Measure (EBL / VRM) ------------------------------------------------------------
+
+    private fun setUpMeasure() {
+        measureView = MeasureView(this)
+        measureView.host = object : MeasureView.Host {
+            override fun toScreen(p: LatLon) = map?.projection?.toScreenLocation(LatLng(p.lat, p.lon))
+            override fun toLatLon(x: Float, y: Float) =
+                map?.projection?.fromScreenLocation(android.graphics.PointF(x, y))?.let { LatLon(it.latitude, it.longitude) }
+            override fun boat() = lastPos()
+            override fun moved() = refreshModePanel()
+        }
+        measureView.showRing = look.measureRing
+        // Above the wind and waves, under every control. It only takes touches that start on one of its ends.
+        val root = mapView.parent as FrameLayout
+        root.addView(measureView, root.indexOfChild(windView) + 1,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+    }
+
+    /** From the boat if there's a fix, else across the middle of the screen. */
+    private fun openMeasure() {
+        val m = map ?: return
+        val w = mapView.width.toFloat()
+        val h = mapView.height.toFloat()
+        val at = { x: Float, y: Float -> m.projection.fromScreenLocation(android.graphics.PointF(x, y)).let { LatLon(it.latitude, it.longitude) } }
+        val boat = lastPos()
+        val end = boat?.let { b ->
+            // The middle of the screen, or above the middle if the boat is there.
+            val s = m.projection.toScreenLocation(LatLng(b.lat, b.lon))
+            if (kotlin.math.hypot(s.x - w / 2, s.y - h / 2) > 80 * resources.displayMetrics.density) at(w / 2, h / 2)
+            else at(w / 2, h * 0.28f)
+        } ?: at(w * 0.68f, h * 0.4f)
+        measure = Measure.create(boat, at(w * 0.32f, h * 0.5f), end)
+        measureView.measure = measure
+        refreshModePanel()
+    }
+
+    private fun measureFromBoat() {
+        val ms = measure ?: return
+        val boat = lastPos()
+        if (boat == null) {
+            Toast.makeText(this, "No GPS fix yet", Toast.LENGTH_SHORT).show()
+            return
+        }
+        ms.attachToBoat(boat)
+        measureView.invalidate()
+        refreshModePanel()
+    }
+
+    private fun closeMeasure(refresh: Boolean = true) {
+        if (measure == null) return
+        measure = null
+        measureView.measure = null
+        if (refresh) refreshModePanel()
     }
 
     // ---- Wind and tide ----------------------------------------------------------------

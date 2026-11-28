@@ -88,7 +88,9 @@ button { cursor: pointer; }
 #cursor span:nth-child(2) { color: var(--accent); font-weight: 700; white-space: nowrap; } #cursor span:first-child { white-space: nowrap; }
 #cursor span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } #cursor span:empty { display: none; }
 #cursor .notake { color: var(--danger-text); font-weight: 700; }
-#overlay:has(#panel:not([hidden])) #cursor, #overlay:has(#modepanel:not([hidden])) #cursor { display: none; }
+#overlay:has(#panel:not([hidden])) #cursor, #overlay:has(#modepanel:not([hidden]):not(.slim)) #cursor { display: none; }
+/* Chart mode with only the Measure button: the readout sits above it. */
+#overlay:has(#modepanel.slim:not([hidden])) #cursor { bottom: calc(var(--btn) + 34px); }
 
 /* ---- Data fields ---- */
 #fields { position: absolute; inset: 8px; }

@@ -4,6 +4,8 @@
   const nav = new C.Navigator(state.nav);
   const drift = new C.DriftTracker();
   let lastNav = null, modeAfterNav = state.modeAfterNav || 'chart', movingWaypoint = null, lastAnchorBuzz = 0;
+  /** The Measure tool (EBL / VRM) in Chart mode, while it's open (C.Measure). */
+  let measure = null;
   const KN = 1.943844;   // knots per m/s
 
   /** The boat, if we have a recent fix. */
@@ -95,7 +97,7 @@
     if (first) gps.followZoom = null;
     lookUpHere(p);
     drawBoat(); drawNav(); updateFields(); updateBanner();
-    if (state.mode === 'nav' || state.mode === 'fish') refreshModePanel();
+    if (state.mode === 'nav' || state.mode === 'fish' || measure) refreshModePanel();
     bagMoved();
   }
 
@@ -142,8 +144,71 @@
     setData('drift-end', state.mode === 'fish' && p && d && d.kn > 0.05 ? [point(C.destination(p, d.dir, d.kn * setting('drift_project') / 60), {})] : []);
     const a = state.anchor;
     setData('anchor', a ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [C.circle(a, setting('anchor_m'))] } }] : []);
-    drawRoute();
+    drawRoute(); drawMeasure();
   }
+
+  // ---- Measure (MeasureView.kt): a line from the start to the end, a ring through the end, the bearing and distance beside it ----------
+  function drawMeasure() {
+    const m = state.mode === 'chart' ? measure : null, b = lastPos();
+    if (!m) { for (const k of ['measure-line', 'measure-ring', 'measure-ends', 'measure-label']) setData(k, []); return; }
+    const o = m.origin(b), e = m.end(b), L = look();
+    setData('measure-line', [line([o, e])]);
+    setData('measure-ring', L.measure_ring && m.rangeNm > 0
+      ? [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: C.circle(o, m.rangeNm * 1852, 120) } }] : []);
+    setData('measure-ends', [point(o, { role: 'start' }), point(e, { role: 'end' })]);
+    // Beside the middle of the line, on the side away from the bottom of the screen.
+    const a = map.project([o.lon, o.lat]), z = map.project([e.lon, e.lat]), dx = z.x - a.x, dy = z.y - a.y, len = Math.hypot(dx, dy);
+    const size = 13 * L.measure_scale, r = 7 * L.measure_scale;
+    let at;
+    if (len < 80) at = [z.x, z.y - r - 12];
+    else {
+      let nx = -dy / len, ny = dx / len;
+      if (ny > 0) { nx = -nx; ny = -ny; }
+      const off = 10 + size / 2;
+      at = [a.x + dx / 2 + nx * off, a.y + dy / 2 + ny * off];
+    }
+    const q = map.unproject(at);
+    setData('measure-label', [point({ lat: q.lat, lon: q.lng }, { label: m.label() })]);
+  }
+  /** Size and opacity from Display (measure_scale, measure_alpha). */
+  function styleMeasure() {
+    if (!map.getLayer('measure-line')) return;
+    const L = look(), s = L.measure_scale, op = L.measure_alpha, w = 2 * s, rw = w * 0.8, edge = 3;
+    const set = (id, k, v) => map.setPaintProperty(id, k, v);
+    set('measure-line', 'line-width', w); set('measure-line-casing', 'line-width', w + edge);
+    set('measure-ring', 'line-width', rw); set('measure-ring-casing', 'line-width', rw + edge);
+    // Dashes are in line widths: the same 8 and 6 px for the ink and its white edge.
+    set('measure-ring', 'line-dasharray', [8 * s / rw, 6 * s / rw]); set('measure-ring-casing', 'line-dasharray', [8 * s / (rw + edge), 6 * s / (rw + edge)]);
+    set('measure-start-casing', 'circle-radius', 7 * s * 1.6); set('measure-start-casing', 'circle-stroke-width', w + edge);
+    set('measure-ends', 'circle-radius', ['case', ['==', ['get', 'role'], 'end'], 7 * s, 7 * s * 1.6]);
+    set('measure-ends', 'circle-stroke-width', ['case', ['==', ['get', 'role'], 'end'], 2, w]);
+    set('measure-label', 'text-opacity', op);
+    map.setLayoutProperty('measure-label', 'text-size', 13 * s);
+    for (const id of ['measure-line', 'measure-line-casing', 'measure-ring', 'measure-ring-casing']) set(id, 'line-opacity', op);
+    for (const id of ['measure-ends', 'measure-start-casing']) { set(id, 'circle-opacity', op); set(id, 'circle-stroke-opacity', op); }
+    drawMeasure();
+  }
+  map.on('move', () => { if (measure) drawMeasure(); });
+  /** From the boat if there's a fix, else across the middle of the screen. */
+  function openMeasure() {
+    const c = map.getContainer(), w = c.clientWidth, h = c.clientHeight;
+    const at = (x, y) => { const q = map.unproject([x, y]); return { lat: q.lat, lon: q.lng }; };
+    const b = lastPos();
+    let end = at(w * 0.68, h * 0.4);
+    if (b) {
+      // The middle of the screen, or above the middle if the boat is there.
+      const s = map.project([b.lon, b.lat]);
+      end = Math.hypot(s.x - w / 2, s.y - h / 2) > 80 ? at(w / 2, h / 2) : at(w / 2, h * 0.28);
+    }
+    measure = C.Measure.create(b, at(w * 0.32, h * 0.5), end);
+    drawMeasure(); refreshModePanel();
+  }
+  function measureFromBoat() {
+    const b = lastPos();
+    if (!b) { snack('No GPS fix yet'); return; }
+    measure.attachToBoat(b); drawMeasure(); refreshModePanel();
+  }
+  function closeMeasure() { if (!measure) return; measure = null; drawMeasure(); refreshModePanel(); }
 
   // ---- Data fields ------------------------------------------------------------------------------------------------------------
   function updateFields() {
@@ -220,6 +285,7 @@
     if (fields.editing) fields.setEditing(false);
     state.mode = m; save();
     movingWaypoint = null;
+    if (m !== 'chart') measure = null;
     if (m === 'route') unfollow();
     if (m === 'nav') followBoat();
     if (m === 'fish') { drift.reset(); followBoat(setting('fish_zoom')); }
@@ -247,8 +313,16 @@
   function refreshModePanel() {
     const box = $('modepanel');
     let summary = '', acts = [];
-    if (state.mode === 'chart' || fields.editing) { box.hidden = true; placeScaleBar(); return; }
-    if (state.mode === 'route') {
+    box.classList.toggle('slim', state.mode === 'chart' && !measure);
+    if (fields.editing || (state.mode === 'chart' && !measure && !look().measure_button)) { box.hidden = true; placeScaleBar(); return; }
+    if (state.mode === 'chart') {
+      const m = measure;
+      summary = m ? m.summary(lastPos() ? gps.sog : null) : '';
+      acts = m ? [action('my_location', 'Boat', 'Measure from the boat', measureFromBoat, m.fromBoat),
+        action('ring', 'Ring', look().measure_ring ? 'Hide the range ring' : 'Show the range ring', () => { state.look.measure_ring = !look().measure_ring; save(); drawMeasure(); refreshModePanel(); }, look().measure_ring),
+        action('close', 'Done', 'Close Measure', closeMeasure)]
+        : [action('ruler', 'Measure', 'Measure bearing and distance (EBL / VRM)', openMeasure)];
+    } else if (state.mode === 'route') {
       summary = routeSummary();
       acts = [action('undo', 'Undo', 'Undo last change', undoLast), action('delete', 'Clear', 'Clear route', async () => { if (await confirmBox(null, 'Clear the route?', 'Clear')) { snapshot(); state.plan.waypoints = []; planChanged(); } }),
         action('folder', 'Routes', 'Saved routes', (e) => showRoutesMenu(e.currentTarget)), action('check', 'Check', 'Check route', checkRoute),

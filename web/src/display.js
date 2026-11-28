@@ -62,7 +62,7 @@
     updateBag(); updateRecord();
     if (map.getLayer('catches')) map.setLayoutProperty('catches', 'icon-size', L.catch_scale);
     if (map.getLayer('places')) map.setLayoutProperty('places', 'text-size', placeSize(L.place_scale));
-    updateBoatIcon(); styleAis();
+    updateBoatIcon(); styleAis(); styleMeasure();
     fields.style();
     refreshModePanel(); updateScaleBar();
   }
@@ -166,7 +166,8 @@
       const knob = (k) => KNOBS.find((x) => x[0] === k);
       for (const [title, items] of [['Data field style · all modes', [['field_scale', 'Size'], ['field_alpha', 'Background']]],
         ['Buttons and panels · all modes', [['control_scale', 'Size'], ['control_alpha', 'Opacity']]],
-        ['Map symbols', [['ais_scale', 'AIS vessel size'], ['catch_scale', 'Catch size'], ['place_scale', 'Place name size'], ['boat_scale', 'Boat size'], ['boat_alpha', 'Boat opacity']]]]) {
+        ['Map symbols', [['ais_scale', 'AIS vessel size'], ['catch_scale', 'Catch size'], ['place_scale', 'Place name size'], ['boat_scale', 'Boat size'], ['boat_alpha', 'Boat opacity'],
+          ['measure_scale', 'Measure size'], ['measure_alpha', 'Measure opacity']]]]) {
         rows.section(title);
         for (const [k, label] of items) {
           const [, from, to] = knob(k);
@@ -194,6 +195,11 @@
         if (i !== null) { state.look.boat_colour = BOAT_COLOURS[i][0]; save(); updateBoatIcon(); refreshDisplayPanel(); }
       });
       rows.actionRow('Record button', L.rec_button ? 'On' : 'Off', () => { state.look.rec_button = !L.rec_button; save(); updateModeLabel(); refreshDisplayPanel(); });
+      if (state.mode === 'chart') rows.actionRow('Measure button', L.measure_button ? 'On' : 'Off', () => {
+        state.look.measure_button = !L.measure_button; save();
+        if (!state.look.measure_button) closeMeasure(); else refreshModePanel();
+        refreshDisplayPanel();
+      });
       if (state.mode === 'fish') rows.actionRow('Bag limits button', L.bag_button ? 'On' : 'Off', () => { state.look.bag_button = !L.bag_button; save(); updateBag(); refreshDisplayPanel(); });
       rows.section('Reset');
       rows.actionRow(`Layout · ${m} mode`, 'Reset', async () => {

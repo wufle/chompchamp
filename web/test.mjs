@@ -15,6 +15,30 @@ assert.equal(C.fmtDdm(-31.99999999, true), "32°00.000'S");
 assert.equal(C.fmtDdm(115.5, false), "115°30.000'E");
 assert.equal(C.fmtBearing(359.7), '000°');
 assert.equal(C.fmtDuration(1.5), '1h 30m');
+assert.equal(C.fmtBearing(-90), '270°');
+assert.equal(C.fmtBearing(405), '045°');
+
+// Measure (EBL / VRM), the same cases as MeasureTest.kt
+{
+  const a = { lat: -32, lon: 115.5 }, b = { lat: -32, lon: 115.6 };
+  const m = C.Measure.create(null, a, b);
+  assert.equal(m.fromBoat, false);
+  assert.equal(m.label(), '090° 5.09 nm');
+  assert.equal(m.summary(10), '090°T · 5.09 nm\nBack 270°T · drag the ends');
+  const end = m.end(null);
+  m.moveStart({ lat: -32.05, lon: 115.55 }, null);
+  near(m.end(null).lat, end.lat, 1e-9); near(m.end(null).lon, end.lon, 1e-9);
+  const k = C.Measure.create(a, { lat: 0, lon: 0 }, b);
+  assert.equal(k.fromBoat, true);
+  assert.equal(k.summary(10), '090°T · 5.09 nm · 31m at 10.0 kn\nFrom the boat · drag the ends');
+  const boat = { lat: -32.1, lon: 115.5 };
+  near(C.distanceNm(boat, k.end(boat)), C.distanceNm(a, b), 1e-9);
+  near(C.bearing(boat, k.end(boat)), k.bearing, 1e-6);
+  k.moveStart({ lat: -32.2, lon: 115.5 }, boat);
+  assert.equal(k.fromBoat, false);
+  k.attachToBoat(boat);
+  assert.equal(k.fromBoat, true);
+}
 
 // Place search
 {

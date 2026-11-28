@@ -51,7 +51,8 @@ Four modes, from the button at the top:
 
 - **Chart:** depth shading, contours, labels and zones (no fishing red, restricted orange, parks green). Alerts when
   you enter a no-fishing zone. Tap a zone for its rules. Long-press for depth, tide, where the depth came from and how
-  good it is, "Navigate here" or "Add mark".
+  good it is, "Navigate here" or "Add mark". **Measure** gives the bearing and distance between two points you drag,
+  or from the boat as an EBL and range ring (VRM) that move with it.
 - **Route:** tap to add waypoints. Distance and time, saved routes, and **Check** for land, shallows and no-fishing zones.
 - **Navigate:** BRG, DTW, XTE, VMG, TTG and ETAs; advances at the arrival radius or abeam.
 - **Fish:** drift prediction, anchor alarm, nearest mark. **Mark** logs the catch and spot together (species, size,

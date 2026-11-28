@@ -59,8 +59,9 @@
   C.tidyGroups(state.groups, state.marks);
   // Sizes and transparency of everything over the map (Appearance.kt); the Display panel sets them.
   const KNOBS = [['field_scale', 0.6, 2, 1], ['field_alpha', 0, 1, 0.7], ['control_scale', 0.7, 1.6, 1], ['control_alpha', 0.25, 1, 0.85],
-    ['ais_scale', 0.5, 2, 1], ['catch_scale', 0.5, 2, 1], ['place_scale', 0.6, 2, 1], ['boat_scale', 0.5, 2.5, 1], ['boat_alpha', 0.3, 1, 1]];
-  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', scale_bar: true, bag_button: true, rec_button: true };
+    ['ais_scale', 0.5, 2, 1], ['catch_scale', 0.5, 2, 1], ['place_scale', 0.6, 2, 1], ['boat_scale', 0.5, 2.5, 1], ['boat_alpha', 0.3, 1, 1],
+    ['measure_scale', 0.6, 2, 1], ['measure_alpha', 0.3, 1, 1]];
+  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', scale_bar: true, bag_button: true, rec_button: true, measure_button: true, measure_ring: true };
   const look = () => ({ ...LOOK_DEFAULTS, ...state.look });
   /** AIS vessel colours the user can choose from (Display); light green is the default. */
   const AIS_COLOURS = [['light_green', 'Light green', '#9CCC65'], ['teal', 'Teal', '#00796B'], ['light_blue', 'Light blue', '#4FC3F7']];
@@ -222,6 +223,7 @@
   const RELIEF_ONLINE = 'https://public-services.slip.wa.gov.au/public/rest/services/Landgate_Public_Maps/WA_Bathymetry/MapServer/export' +
     '?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:2&f=image';
   const MAGENTA = '#d81b60', FONT = ['Noto Sans Regular'];
+  const MEASURE_INK = '#101C2B', MEASURE_EDGE = '#ffffff';   // colors.xml measure_line, measure_casing
   const fc = (features) => ({ type: 'FeatureCollection', features });
   const line = (pts) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p.lon, p.lat]) } });
   const point = (p, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } });
@@ -251,7 +253,7 @@
     }
     s.sources.hazards = { type: 'geojson', data: DATA.hazards, attribution: 'Marks © WA Department of Transport (CC BY 4.0), © OpenStreetMap contributors' };
     s.sources.places = { type: 'geojson', data: DATA.places, attribution: 'Places © OpenStreetMap contributors, boat ramps © WA Department of Transport (CC BY 4.0)' };
-    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector']) {
+    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector', 'measure-line', 'measure-ring', 'measure-ends', 'measure-label']) {
       s.sources[k] = { type: 'geojson', data: fc([]) };
     }
     const halo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 };
@@ -301,6 +303,17 @@
       { id: 'boat-acc', type: 'fill', source: 'boat-acc', paint: { 'fill-color': '#1565C0', 'fill-opacity': 0.12 } },
       { id: 'boat', type: 'symbol', source: 'boat', layout: { 'icon-image': 'own-boat', 'icon-rotate': ['get', 'rot'], 'icon-rotation-alignment': 'map',
         'icon-allow-overlap': true, 'icon-ignore-placement': true } },
+      // Measure (MeasureView.kt): dark ink with a white edge (colors.xml measure_line, measure_casing). Sized by styleMeasure().
+      { id: 'measure-ring-casing', type: 'line', source: 'measure-ring', paint: { 'line-color': MEASURE_EDGE } },
+      { id: 'measure-ring', type: 'line', source: 'measure-ring', paint: { 'line-color': MEASURE_INK } },
+      { id: 'measure-line-casing', type: 'line', source: 'measure-line', layout: { 'line-cap': 'round' }, paint: { 'line-color': MEASURE_EDGE } },
+      { id: 'measure-line', type: 'line', source: 'measure-line', layout: { 'line-cap': 'round' }, paint: { 'line-color': MEASURE_INK } },
+      { id: 'measure-start-casing', type: 'circle', source: 'measure-ends', filter: ['==', ['get', 'role'], 'start'],
+        paint: { 'circle-color': 'rgba(0, 0, 0, 0)', 'circle-stroke-color': MEASURE_EDGE } },
+      { id: 'measure-ends', type: 'circle', source: 'measure-ends', paint: { 'circle-color': ['case', ['==', ['get', 'role'], 'end'], MEASURE_INK, 'rgba(0, 0, 0, 0)'],
+        'circle-stroke-color': ['case', ['==', ['get', 'role'], 'end'], MEASURE_EDGE, MEASURE_INK] } },
+      { id: 'measure-label', type: 'symbol', source: 'measure-label', layout: { 'text-field': ['get', 'label'], 'text-font': FONT,
+        'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': MEASURE_INK, 'text-halo-color': MEASURE_EDGE, 'text-halo-width': 2 } },
       { id: 'place-hit-ring', type: 'circle', source: 'place-hit', paint: { 'circle-radius': 14, 'circle-opacity': 0, 'circle-stroke-color': NAVY, 'circle-stroke-width': 3 } },
       { id: 'place-hit-label', type: 'symbol', source: 'place-hit', layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 13,
         'text-anchor': 'top', 'text-offset': [0, 1.5], 'text-max-width': 10, 'text-allow-overlap': true, 'text-ignore-placement': true },
@@ -330,7 +343,7 @@
     if (e.id === 'own-boat') updateBoatIcon();
     if (e.id.startsWith('ais-')) addAisIcon(e.id);
   });
-  map.on('style.load', () => { applyLayers(); updateBoatIcon(); drawData(); });
+  map.on('style.load', () => { applyLayers(); updateBoatIcon(); styleMeasure(); drawData(); });
   map.on('moveend', () => { const c = map.getCenter(); state.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; save(); });
   const rebuildStyle = () => map.setStyle(buildStyle(), { diff: false });
 
@@ -657,6 +670,16 @@
   };
   let drag = null, swallowClick = false;
   const startDrag = (e, r) => {
+    if (state.mode === 'chart' && measure) {
+      // The end first: the start is often under the boat, which is easy to grab by accident.
+      const have = map.getLayer('measure-ends') ? map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], { layers: ['measure-ends'] }) : [];
+      const h = have.find((f) => f.properties.role === 'end') || have[0];
+      if (!h) return false;
+      e.preventDefault();   // don't pan
+      const at = map.project(h.geometry.coordinates);
+      drag = { measure: h.properties.role, from: e.point, dx: at.x - e.point.x, dy: at.y - e.point.y, moved: false };
+      return true;
+    }
     if (state.mode !== 'route' || movingWaypoint !== null) return false;
     const w = hit(e.point, ['route-wpts'], r), m = w ? null : hit(e.point, ['route-mid'], r);
     if (!w && !m) return false;
@@ -666,6 +689,14 @@
   };
   const dragTo = (e) => {
     if (!drag) return false;
+    if (drag.measure) {
+      if (!drag.moved && Math.hypot(e.point.x - drag.from.x, e.point.y - drag.from.y) < 6) return true;
+      drag.moved = true;
+      const q = map.unproject([e.point.x + drag.dx, e.point.y + drag.dy]), p = { lat: q.lat, lon: q.lng };
+      if (drag.measure === 'end') measure.moveEnd(p, lastPos()); else measure.moveStart(p, lastPos());
+      drawMeasure(); refreshModePanel();
+      return true;
+    }
     if (!drag.moved) {
       if (Math.hypot(e.point.x - drag.from.x, e.point.y - drag.from.y) < 6) return true;
       snapshot(); drag.moved = true;
@@ -676,13 +707,15 @@
   };
   const endDrag = () => {
     if (!drag) return;
-    const moved = drag.moved; drag = null;
-    if (moved) { swallowClick = true; planChanged(); }
+    const moved = drag.moved, wasMeasure = !!drag.measure; drag = null;
+    if (moved) swallowClick = true;
+    if (moved && !wasMeasure) planChanged();
   };
   map.on('mousedown', (e) => { swallowClick = false; if (e.originalEvent.button === 0) startDrag(e, 10); });
   map.on('mousemove', (e) => {
     if (dragTo(e)) return;
     if (state.mode === 'route') map.getCanvas().style.cursor = hit(e.point, ['route-wpts', 'route-mid']) ? 'grab' : 'crosshair';
+    else if (measure && hit(e.point, ['measure-ends'])) map.getCanvas().style.cursor = 'grab';
     else map.getCanvas().style.cursor = hit(e.point, ['marks', 'hazards', 'catches']) ? 'pointer' : '';
     if (HOVER && !TOUCH) readCursor(ll(e));
   });
@@ -711,7 +744,7 @@
     swallowClick = false;
     const t = e.originalEvent.touches;
     endPress();
-    if (t.length !== 1) { if (drag) { drag = null; drawRoute(); } return; }
+    if (t.length !== 1) { if (drag) { drag = null; drawRoute(); drawMeasure(); } return; }
     if (startDrag(e, 24)) return;
     const p = ll(e), from = e.point;
     press = { from, timer: setTimeout(() => { press = null; swallowClick = true; menuGuard = Date.now() + 450; if (navigator.vibrate) navigator.vibrate(20); onLongPress(p, from); }, 550) };
@@ -757,6 +790,7 @@
       else if (movingWaypoint !== null) { movingWaypoint = null; refreshModePanel(); }
       else if (fields.editing) fields.setEditing(false);
       else if (panel.isOpen) panel.hide();
+      else if (measure) closeMeasure();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !typing && state.mode === 'route') { e.preventDefault(); undoLast(); }
   });
 

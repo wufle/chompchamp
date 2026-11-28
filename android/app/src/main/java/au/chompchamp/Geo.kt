@@ -97,7 +97,8 @@ object Geo {
     /** With its unit: "104 m" or "1.25 nm". */
     fun fmtDist(nm: Double): String = fmtNm(nm) + if (nm < 0.1) "" else " nm"
 
-    fun fmtBearing(d: Double) = String.format(Locale.US, "%03.0f°", (d + 360) % 360)
+    /** "045°". Rounded first, so 359.7 is "000°", not "360°". */
+    fun fmtBearing(d: Double) = String.format(Locale.US, "%03d°", ((d % 360 + 360) % 360).roundToInt() % 360)
 
     /** "350 m @ 045° from boat", or "At the boat" when it's within GPS wobble and the bearing would just spin. */
     fun fromBoat(boat: LatLon, p: LatLon): String {

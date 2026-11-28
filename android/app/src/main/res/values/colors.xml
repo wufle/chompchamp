@@ -12,6 +12,10 @@
     <color name="alert_info">#1565C0</color>
     <color name="ui_danger_text">#FF8A80</color>
 
+    <!-- Measure tool (EBL / VRM): dark ink with a white edge, so it shows on the chart and on satellite. -->
+    <color name="measure_line">#101C2B</color>
+    <color name="measure_casing">#FFFFFF</color>
+
     <!-- AIS vessel colours the user can choose from (Display). Light green is the default. -->
     <color name="ais_light_green">#9CCC65</color>
     <color name="ais_teal">#00796B</color>

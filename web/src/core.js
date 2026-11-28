@@ -917,6 +917,24 @@ const Core = (() => {
     return nm * M_PER_NM < 10 ? 'At the boat' : `${fmtNm(nm)} @ ${fmtBearing(bearing(boat, p))} from boat`;
   }
 
+  // ---- Measure.kt: the Measure tool in Chart mode (EBL and VRM from the boat, or between two points) ----------------------
+  /** From the boat the bearing and range stay the same as it moves. Drag the start off the boat to measure between fixed points. */
+  class Measure {
+    constructor(start, bearing, rangeNm, fromBoat) { Object.assign(this, { start, bearing, rangeNm, fromBoat }); }
+    static create(boat, a, b) { const o = boat || a; return new Measure(o, bearing(o, b), distanceNm(o, b), !!boat); }
+    origin(boat) { return this.fromBoat && boat ? boat : this.start; }
+    end(boat) { return destination(this.origin(boat), this.bearing, this.rangeNm); }
+    moveEnd(p, boat) { const o = this.origin(boat); this.bearing = bearing(o, p); this.rangeNm = distanceNm(o, p); }
+    moveStart(p, boat) { const e = this.end(boat); this.start = p; this.fromBoat = false; this.moveEnd(e, boat); }
+    attachToBoat(boat) { const e = this.end(boat); this.start = boat; this.fromBoat = true; this.moveEnd(e, boat); }
+    label() { return `${fmtBearing(this.bearing)} ${fmtNm(this.rangeNm)}`; }
+    summary(sogKn) {
+      const time = sogKn >= 1 && this.fromBoat ? ` · ${fmtDuration(this.rangeNm / sogKn)} at ${sogKn.toFixed(1)} kn` : '';
+      return `${fmtBearing(this.bearing)}T · ${fmtNm(this.rangeNm)}${time}\n` +
+        (this.fromBoat ? 'From the boat · drag the ends' : `Back ${fmtBearing(this.bearing + 180)}T · drag the ends`);
+    }
+  }
+
   // ---- Navigator.kt: follow a route waypoint by waypoint ----------------------------------------------------
   /**
    * A waypoint counts as reached inside the arrival circle, or when passed abeam while reasonably close.
@@ -1299,7 +1317,7 @@ const Core = (() => {
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,
-    alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
+    alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
     tripOf, cleanTrip, tripAvg, tripDuration, encodeTrip, decodeTrip, catchesIn, archiveTrack, tripGpx, speedCsv, dayLabel, TRACK_MAX, GAP_MS,
     windGrid, windFits, parseWindGrid, windEnd, windCovers, windAt, wavesAt, waveFrame, windFrame, windShort, wavesShort, WAVE_KEYS, scaleBar,
     parseVessels, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };

@@ -25,6 +25,8 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
         Knob("place_scale", "Place name size", 0.6f, 2.0f, 1.0f),
         Knob("boat_scale", "Boat size", 0.5f, 2.5f, 1.0f),
         Knob("boat_alpha", "Boat opacity", 0.3f, 1f, 1.0f),
+        Knob("measure_scale", "Measure size", 0.6f, 2.0f, 1.0f),
+        Knob("measure_alpha", "Measure opacity", 0.3f, 1f, 1.0f),
     )
 
     private fun get(key: String) = prefs.getFloat("ui_$key", knobs.first { it.key == key }.default)
@@ -38,6 +40,8 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
     val placeScale get() = get("place_scale")
     val boatScale get() = get("boat_scale")
     val boatAlpha get() = get("boat_alpha")
+    val measureScale get() = get("measure_scale")
+    val measureAlpha get() = get("measure_alpha")
 
     /** Your boat's shape and hull colour (BoatIcons). */
     var boatShape: BoatShape
@@ -56,6 +60,16 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
     var showBagButton: Boolean
         get() = prefs.getBoolean("ui_bag_button", true)
         set(v) = prefs.edit().putBoolean("ui_bag_button", v).apply()
+
+    /** Measure button, in Chart mode. */
+    var showMeasureButton: Boolean
+        get() = prefs.getBoolean("ui_measure_button", true)
+        set(v) = prefs.edit().putBoolean("ui_measure_button", v).apply()
+
+    /** The Measure tool's range ring (VRM). */
+    var measureRing: Boolean
+        get() = prefs.getBoolean("ui_measure_ring", true)
+        set(v) = prefs.edit().putBoolean("ui_measure_ring", v).apply()
 
     /** Record / REC button, in every mode. Off: record from Trips & catches or the mode menu. */
     var showRecordButton: Boolean
@@ -116,7 +130,7 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
             "Data field style · all modes" to listOf(knobs[0] to "Size", knobs[1] to "Background"),
             "Buttons and panels · all modes" to listOf(knobs[2] to "Size", knobs[3] to "Opacity"),
             "Map symbols" to listOf(knobs[4] to "AIS vessel size", knobs[5] to "Catch size", knobs[6] to "Place name size",
-                knobs[7] to "Boat size", knobs[8] to "Boat opacity"),
+                knobs[7] to "Boat size", knobs[8] to "Boat opacity", knobs[9] to "Measure size", knobs[10] to "Measure opacity"),
         )
         for ((title, items) in groups) {
             rows.section(title)

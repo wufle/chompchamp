@@ -60,6 +60,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `MovableButton.kt` | A button the user can drag in Edit layout (bag limits) |
 | `BoatIcons.kt` | Your boat on the map: shapes drawn in code (tinny, yacht, rubber duck, pirate ship...), hull colours; shown by the location component as style image `own-boat` |
 | `ScaleBarView.kt` | Scale bar, bottom right |
+| `Measure.kt`, `MeasureView.kt` | Measure in Chart mode: bearing and distance between two points, or from the boat as EBL/VRM (bearing and range kept as it moves); drawn and dragged over the map |
 | `Hazards.kt` | Nav marks, wrecks and rocks from `assets/hazards.geojson` |
 | `Wind.kt`, `WindView.kt`, `WaveView.kt`, `ForecastChartView.kt` | Wind (ECMWF IFS 9 km) and sea/swell (MFWAM, Copernicus Marine) forecasts from Open-Meteo for the area on screen, kept in `files/wind/wind.bin` for offline use; streaks drawn over the map (Mercator affine from three screen corners); week charts in the Wind & tide panel |
 | `Tides.kt`, `TideChartView.kt` | Tide prediction on the device from `assets/tides.json` (EOT20 constituents from `fetch_tides.py`); the Wind & tide panel is in `MainActivity` |
@@ -111,7 +112,7 @@ modules, no fetch of local files and no CDN. It also writes `web/dist/site/` (th
 manifest, icons from `web/icons/`) for GitHub Pages, where iPhones use it as an installed web app with GPS.
 Vendored libraries are in `web/vendor`. It reuses the Android app's `chart-style.json`, `hazards.geojson`, `places.geojson`,
 `tides.json`, `bag_limits.json`, `limit_areas.json`, species pictures, `res/drawable` icons and logo. `src/core.js` is pure
-logic (mirrors `Geo.kt`, `Navigator.kt`, `Trips.kt`, `Wind.kt`, `Storage.kt`, `UserData.kt`, `Tides.kt`, `BagLimits.kt`,
+logic (mirrors `Geo.kt`, `Measure.kt`, `Navigator.kt`, `Trips.kt`, `Wind.kt`, `Storage.kt`, `UserData.kt`, `Tides.kt`, `BagLimits.kt`,
 `CatchLimits.kt`; keep them in step) and `src/app.js` is the map and start-up. The modules `ui.js` (dialogs, popup menu,
 docked panel), `fields.js`, `gps.js` (modes, navigation, trips), `weather.js`, `ais.js` (never stores AIS data either; a browser
 can't set the User-Agent Open Waters asks for), `catches.js`, `marks.js` and `display.js`
