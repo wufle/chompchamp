@@ -64,7 +64,9 @@ Four modes, from the button at the top:
 
 Also in the ☰ menu:
 
-- **Search places:** towns, ramps, jetties, islands, reefs, bays. Ramps show lanes and trailer bays. Offline.
+- **Search places:** towns, ramps, jetties, islands, reefs, bays. Ramps show lanes and trailer bays. Or type a position
+  in any common format (`-32.0533, 115.7491`, `32°03.198'S 115°44.946'E`, degrees-minutes-seconds) to go there and
+  mark it or navigate to it. Offline.
 - **Bag & size limits:** for where you are, with pictures and closed seasons. Copied by hand from DPIRD's guide and not
   self-updating, so check the [current rules](https://www.dpird.wa.gov.au/individuals/recreational-fishing/recreational-fishing-rules/recreational-bag-and-size-limits/).
 - **Trips & catches:** tap **Record** (or start a route, or mark a catch). Hold it to stop. Keeps recording with the screen

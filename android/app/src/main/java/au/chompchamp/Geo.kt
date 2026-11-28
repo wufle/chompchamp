@@ -120,10 +120,140 @@ object Geo {
 
     fun formatDdm(value: Double, isLat: Boolean): String {
         val hemi = if (isLat) (if (value < 0) "S" else "N") else (if (value < 0) "W" else "E")
-        val a = abs(value)
-        val d = a.toInt()
-        val m = (a - d) * 60.0
+        // Round first, so 59.9996' becomes the next degree instead of 60.000' (as fmtDdm in the planner).
+        val total = Math.round(abs(value) * 60000)
+        val d = total / 60000
+        val m = (total % 60000) / 1000.0
         return if (isLat) String.format(Locale.US, "%02d°%06.3f'%s", d, m, hemi)
         else String.format(Locale.US, "%03d°%06.3f'%s", d, m, hemi)
+    }
+
+    /** A typed position, and whether its latitude was taken as south (it had no sign or letter). */
+    data class TypedPosition(val pos: LatLon, val assumedSouth: Boolean)
+
+    private class Tok(val num: Double = 0.0, val sign: String = "", val unit: String = "", val text: String = "",
+                      val hemi: Char? = null, val sep: Boolean = false)
+    private class Group(val nums: MutableList<Tok> = mutableListOf(), var hemi: Char? = null)
+
+    private val TOKEN = java.util.regex.Pattern.compile("([NSEW])|([-+]?)\\s*(\\d+(?:\\.\\d*)?|\\.\\d+)\\s*([°'\"]?)|([,;/])|(\\s+)")
+
+    /**
+     * A position typed in any common way, or null. Mirrors parseLatLon in the planner (tested there): decimal degrees,
+     * degrees and decimal minutes, or degrees, minutes and seconds; N S E W before or after each, or a minus sign;
+     * °, ', " (and ′ ″ º ’ ”) or spaces between the parts; a comma, semicolon, slash or space between the two; decimal
+     * commas; "geo:" links; GPS ddmm.mmm. Latitude first unless letters or a value over 90 say otherwise. With no sign
+     * or letter on the latitude, near Australia it's taken as south.
+     */
+    fun parseLatLon(text: String): TypedPosition? {
+        var s = text.trim().uppercase(Locale.ROOT)
+        if (s.isEmpty() || s.length > 80) return null
+        s = s.replace(Regex("^GEO:"), "").replace(Regex("[?;]Z=.*$"), "")
+            .replace(Regex("[′’‘`´]"), "'").replace(Regex("[″”“]|''"), "\"").replace(Regex("[º˚]"), "°")
+            .replace(Regex("[−–—]"), "-")
+            .replace(Regex("\\b(LATITUDE|LONGITUDE|LAT|LONG|LON|LNG|DEG|DEGREES|MIN|MINS|SEC|SECS)\\b\\.?"), " ")
+            .replace(Regex("[:=]"), " ")
+        // A comma between digits is a decimal point when nothing else is: no '.' anywhere, and something else
+        // (a space, semicolon or letter) separates the two numbers.
+        val decimalComma = Regex("(\\d),(\\d)")
+        if (!s.contains('.') && Regex("\\d,\\d").containsMatchIn(s) &&
+            Regex("\\d[\\s;NSEW°'\"]+[-+NSEW]?\\s*\\d").containsMatchIn(s.replace(decimalComma, "$1.$2"))) {
+            s = s.replace(decimalComma, "$1.$2")
+        }
+        if (Regex("[^\\d\\s.,;/\\-+NSEW°'\"]").containsMatchIn(s)) return null   // other words: a place name
+        val tokens = mutableListOf<Tok>()
+        val m = TOKEN.matcher(s)
+        var i = 0
+        while (i < s.length) {
+            m.region(i, s.length)
+            if (!m.lookingAt()) return null
+            when {
+                m.group(1) != null -> tokens += Tok(hemi = m.group(1)!![0])
+                m.group(3) != null -> tokens += Tok(m.group(3)!!.toDoubleOrNull() ?: return null, m.group(2) ?: "",
+                    m.group(4) ?: "", m.group(3)!!)
+                m.group(5) != null -> tokens += Tok(sep = true)
+            }
+            i = m.end()
+        }
+        // Group: a separator ends one; a letter after numbers ends its group, before numbers starts the next.
+        val groups = mutableListOf<Group>()
+        var g = Group()
+        fun close() { if (g.nums.isNotEmpty() || g.hemi != null) groups += g; g = Group() }
+        for (t in tokens) {
+            when {
+                t.sep -> close()
+                t.hemi != null -> if (g.nums.isNotEmpty() && g.hemi == null) { g.hemi = t.hemi; close() } else { close(); g.hemi = t.hemi }
+                else -> {
+                    // A new degree value (marked with °, or signed) after a group's own numbers starts the next group.
+                    if (g.nums.isNotEmpty() && (t.unit == "°" || t.sign.isNotEmpty())) close()
+                    g.nums += t
+                }
+            }
+        }
+        close()
+        // A letter on its own ("3203.198,S,11544.946,E") goes with the numbers before it, or else after it.
+        var k = 0
+        while (k < groups.size) {
+            if (groups[k].nums.isNotEmpty()) { k++; continue }
+            val to = listOfNotNull(groups.getOrNull(k - 1), groups.getOrNull(k + 1))
+                .firstOrNull { it.nums.isNotEmpty() && it.hemi == null } ?: return null
+            to.hemi = groups[k].hemi
+            groups.removeAt(k)
+        }
+        if (groups.size == 1) {
+            // Only spaces between everything: split in half (2, 4 or 6 numbers). One letter means one coordinate.
+            val n = groups[0].nums
+            if (groups[0].hemi != null || n.size % 2 != 0 || n.size < 2 || n.size > 6) return null
+            groups.clear()
+            groups += Group(n.subList(0, n.size / 2).toMutableList())
+            groups += Group(n.subList(n.size / 2, n.size).toMutableList())
+        }
+        if (groups.size != 2) return null
+
+        class Value(val v: Double, val axis: Char?, val signed: Boolean)
+        fun value(x: Group): Value? {
+            val n = x.nums
+            if (n.size > 3) return null
+            var d: Double
+            var mi = 0.0
+            var se = 0.0
+            if (n.size == 1 && n[0].unit.isEmpty() && x.hemi != null && n[0].num >= 100 &&
+                Regex("^\\d{4,5}(\\.\\d+)?$").matches(n[0].text)) {
+                // GPS style ddmm.mmm / dddmm.mmm with a letter: 3203.198 S
+                d = Math.floor(n[0].num / 100)
+                mi = n[0].num - d * 100
+            } else {
+                val order = listOf("°", "'", "\"")
+                val part = arrayOfNulls<Double>(3)
+                n.forEachIndexed { idx, t ->
+                    val at = if (t.unit.isNotEmpty()) order.indexOf(t.unit) else idx
+                    part[at] = if (part[at] != null) Double.NaN else t.num
+                }
+                if (part.any { it != null && it.isNaN() } || part[0] == null) return null
+                d = part[0]!!
+                mi = part[1] ?: 0.0
+                se = part[2] ?: 0.0
+                // Minutes and seconds go with whole degrees (minutes), and both under 60.
+                if ((part[1] != null && d != Math.floor(d)) || (part[2] != null && mi != Math.floor(mi))) return null
+            }
+            if (mi >= 60 || se >= 60) return null
+            val v = d + mi / 60 + se / 3600
+            val neg = n[0].sign == "-" || x.hemi == 'S' || x.hemi == 'W'
+            val axis = when (x.hemi) { 'N', 'S' -> 'y'; 'E', 'W' -> 'x'; else -> null }
+            return Value(if (neg) -v else v, axis, n[0].sign.isNotEmpty() || x.hemi != null)
+        }
+        var a = value(groups[0]) ?: return null
+        var b = value(groups[1]) ?: return null
+        if (a.axis != null && a.axis == b.axis) return null
+        // Latitude first, unless the letters or a value over 90 say otherwise.
+        if (a.axis == 'x' || b.axis == 'y' || (a.axis == null && b.axis == null && abs(a.v) > 90 && abs(b.v) <= 90)) {
+            val t = a; a = b; b = t
+        }
+        var lat = a.v
+        val lon = b.v
+        if (abs(lat) > 90 || abs(lon) > 180) return null
+        // An Australian chart: an unsigned latitude near Australia is south.
+        val assumedSouth = !a.signed && lat > 0 && lon >= 100 && lon <= 170
+        if (assumedSouth) lat = -lat
+        return TypedPosition(LatLon(lat, lon), assumedSouth)
     }
 }

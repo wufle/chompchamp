@@ -17,7 +17,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 
-/** Search for a town, harbour, boat ramp, island, bay... by name, and go there on the map. */
+/** Search for a town, harbour, boat ramp, island, bay... by name, or type a position, and go there on the map. */
 class PlacesPanel(
     private val ctx: Activity,
     private val panel: SettingsPanel,
@@ -30,6 +30,8 @@ class PlacesPanel(
         fun boat(): LatLon?
         fun mapCentre(): LatLon?
         fun goTo(p: Places.Place)
+        /** A typed position: go there and show what a long press there shows (depth, add a mark, navigate). */
+        fun goToPosition(p: LatLon)
     }
 
     private val dp = ctx.resources.displayMetrics.density
@@ -43,7 +45,7 @@ class PlacesPanel(
 
     fun open() {
         val search = EditText(ctx).also { searchBox = it }.apply {
-            hint = "Town, harbour, boat ramp, island, bay…"
+            hint = "Town, harbour, boat ramp, island, bay… or a position"
             setText(query)
             setSelection(query.length)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -53,9 +55,14 @@ class PlacesPanel(
             setTextColor(look.onSurface)
             setHintTextColor(look.muted)
             setOnEditorActionListener { v, _, _ ->
-                // Search key: go to the best match.
+                // Search key: go to the position typed, or the best match.
+                val typed = Geo.parseLatLon(query)
                 val first = results().firstOrNull()
-                if (first != null) pick(first) else hideKeyboard(v)
+                when {
+                    typed != null -> pickPosition(typed.pos)
+                    first != null -> pick(first)
+                    else -> hideKeyboard(v)
+                }
                 true
             }
             addTextChangedListener(object : TextWatcher {
@@ -89,16 +96,53 @@ class PlacesPanel(
         if (query.isBlank()) {
             text(box, "Type part of a name. Searching \"ramp\" with a town, like \"ramp mandurah\", finds its boat ramps.",
                 13f, look.muted, 8)
+            text(box, "Or type a position, like -32.0533, 115.7491 or 32°03.198'S 115°44.946'E, in degrees, minutes or " +
+                "seconds.", 13f, look.muted, 8)
             text(box, "${places.all.size} places in WA, from OpenStreetMap and the WA Department of Transport. " +
                 "Works offline.", 12f, look.muted, 8)
             return
         }
+        val typed = Geo.parseLatLon(query)
+        typed?.let { positionRow(box, it) }
         val hits = results()
         if (hits.isEmpty()) {
-            text(box, "Nothing called \"${query.trim()}\". Try fewer letters.", 13f, look.muted, 8)
+            if (typed == null) text(box, "Nothing called \"${query.trim()}\". Try fewer letters.", 13f, look.muted, 8)
             return
         }
         for (p in hits) row(box, p)
+    }
+
+    private fun positionRow(box: LinearLayout, t: Geo.TypedPosition) {
+        val p = t.pos
+        val line = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, px(8), 0, px(8))
+            background = with(TypedValue()) {
+                ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, this, true)
+                ContextCompat.getDrawable(ctx, resourceId)
+            }
+            setOnClickListener { pickPosition(p) }
+        }
+        line.addView(TextView(ctx).apply {
+            text = "Position ${Geo.formatDdm(p.lat, true)}  ${Geo.formatDdm(p.lon, false)}"
+            textSize = 14f
+            setTextColor(look.onSurface)
+        })
+        val sub = listOfNotNull(
+            if (t.assumedSouth) "Taken as south" else null,
+            host.boat()?.let { Geo.fromBoat(it, p) }
+                ?: host.mapCentre()?.let { Geo.fmtDist(Geo.distanceNm(it, p)) + " from map centre" },
+        ).joinToString(" · ")
+        if (sub.isNotEmpty()) text(line, sub, 12f, look.muted, 1)
+        box.addView(line)
+        box.addView(View(ctx).apply { setBackgroundColor(look.muted); alpha = 0.2f },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1))
+    }
+
+    private fun pickPosition(p: LatLon) {
+        searchBox?.let { hideKeyboard(it) }
+        panel.hide()
+        host.goToPosition(p)
     }
 
     private fun row(box: LinearLayout, p: Places.Place) {

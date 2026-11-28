@@ -46,6 +46,103 @@ const Core = (() => {
   }
   const fmtPos = (p) => `${fmtDdm(p.lat, true)}  ${fmtDdm(p.lon, false)}`;
 
+  /**
+   * A position typed in any common way, or null (mirrors Geo.parseLatLon in the app). Decimal degrees, degrees and
+   * decimal minutes, or degrees, minutes and seconds; N S E W before or after each, or a minus sign; °, ', " (and
+   * ′ ″ º ’ ”) or spaces between the parts; a comma, semicolon, slash or space between the two; decimal commas;
+   * "geo:" links; GPS ddmm.mmm. Latitude first unless letters or a value over 90 say otherwise. With no sign or
+   * letter on the latitude, near Australia it's taken as south: { lat, lon, assumedSouth }.
+   */
+  function parseLatLon(text) {
+    let s = String(text || '').trim().toUpperCase();
+    if (!s || s.length > 80) return null;
+    s = s.replace(/^GEO:/, '').replace(/[?;]Z=.*$/, '')
+      .replace(/[′’‘`´]/g, "'").replace(/[″”“]|''/g, '"').replace(/[º˚]/g, '°').replace(/[−–—]/g, '-')
+      .replace(/\b(LATITUDE|LONGITUDE|LAT|LONG|LON|LNG|DEG|DEGREES|MIN|MINS|SEC|SECS)\b\.?/g, ' ').replace(/[:=]/g, ' ');
+    // A comma between digits is a decimal point when nothing else is: no '.' anywhere, and something else
+    // (a space, semicolon or letter) separates the two numbers.
+    if (!s.includes('.') && /\d,\d/.test(s) && /\d[\s;NSEW°'"]+[-+NSEW]?\s*\d/.test(s.replace(/(\d),(\d)/g, '$1.$2'))) {
+      s = s.replace(/(\d),(\d)/g, '$1.$2');
+    }
+    if (/[^\d\s.,;/\-+NSEW°'"]/.test(s)) return null;   // other words: a place name, not a position
+    const tokens = [];
+    const re = /([NSEW])|([-+]?)\s*(\d+(?:\.\d*)?|\.\d+)\s*([°'"]?)|([,;/])|(\s+)/gy;
+    let m;
+    while (re.lastIndex < s.length) {
+      m = re.exec(s);
+      if (!m) return null;
+      if (m[1]) tokens.push({ hemi: m[1] });
+      else if (m[3] !== undefined) tokens.push({ num: Number(m[3]), sign: m[2], unit: m[4], text: m[3] });
+      else if (m[5]) tokens.push({ sep: true });
+    }
+    // Group: a separator ends one; a letter after numbers ends its group, before numbers starts the next.
+    const groups = [];
+    let g = { nums: [], hemi: null };
+    const close = () => { if (g.nums.length || g.hemi) groups.push(g); g = { nums: [], hemi: null }; };
+    for (const t of tokens) {
+      if (t.sep) close();
+      else if (t.hemi) {
+        if (g.nums.length && !g.hemi) { g.hemi = t.hemi; close(); } else { close(); g.hemi = t.hemi; }
+      } else {
+        // A new degree value (marked with °, or signed) after a group's own numbers starts the next group.
+        if (g.nums.length && (t.unit === '°' || t.sign)) close();
+        g.nums.push(t);
+      }
+    }
+    close();
+    // A letter on its own ("3203.198,S,11544.946,E") goes with the numbers before it, or else after it.
+    for (let i = 0; i < groups.length; i++) {
+      if (groups[i].nums.length) continue;
+      const to = [groups[i - 1], groups[i + 1]].find((x) => x && x.nums.length && !x.hemi);
+      if (!to) return null;
+      to.hemi = groups[i].hemi;
+      groups.splice(i--, 1);
+    }
+    if (groups.length === 1) {
+      // Only spaces between everything: split in half (2, 4 or 6 numbers). One letter means one coordinate.
+      const n = groups[0].nums;
+      if (groups[0].hemi || n.length % 2 || n.length < 2 || n.length > 6) return null;
+      groups.splice(0, 1, { nums: n.slice(0, n.length / 2), hemi: null }, { nums: n.slice(n.length / 2), hemi: groups[0].hemi });
+    }
+    if (groups.length !== 2) return null;
+    const value = (x) => {
+      const n = x.nums;
+      if (n.length > 3) return null;
+      let d, mi = 0, se = 0;
+      if (n.length === 1 && !n[0].unit && x.hemi && n[0].num >= 100 && /^\d{4,5}(\.\d+)?$/.test(n[0].text)) {
+        // GPS style ddmm.mmm / dddmm.mmm with a letter: 3203.198 S
+        d = Math.floor(n[0].num / 100); mi = n[0].num - d * 100;
+      } else {
+        const order = ['°', "'", '"'];
+        const part = [null, null, null];
+        n.forEach((t, i) => {
+          const at = t.unit ? order.indexOf(t.unit) : i;
+          if (part[at] !== null) part[at] = NaN; else part[at] = t.num;
+        });
+        if (part.some((v) => Number.isNaN(v)) || part[0] === null) return null;
+        [d, mi, se] = [part[0], part[1] || 0, part[2] || 0];
+        // Minutes and seconds go with whole degrees (minutes), and both under 60.
+        if ((part[1] !== null && !Number.isInteger(d)) || (part[2] !== null && !Number.isInteger(mi))) return null;
+      }
+      if (mi >= 60 || se >= 60) return null;
+      const v = d + mi / 60 + se / 3600, neg = n[0].sign === '-' || x.hemi === 'S' || x.hemi === 'W';
+      return { v: neg ? -v : v, axis: x.hemi ? (x.hemi === 'N' || x.hemi === 'S' ? 'lat' : 'lon') : null, signed: !!n[0].sign || !!x.hemi };
+    };
+    let [a, b] = groups.map(value);
+    if (!a || !b) return null;
+    if (a.axis && a.axis === b.axis) return null;
+    // Latitude first, unless the letters or a value over 90 say otherwise.
+    const swap = a.axis === 'lon' || b.axis === 'lat' || (!a.axis && !b.axis && Math.abs(a.v) > 90 && Math.abs(b.v) <= 90);
+    if (swap) [a, b] = [b, a];
+    let lat = a.v;
+    const lon = b.v;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    // An Australian chart: an unsigned latitude near Australia is south.
+    const assumedSouth = !a.signed && lat > 0 && lon >= 100 && lon <= 170;
+    if (assumedSouth) lat = -lat;
+    return { lat, lon, assumedSouth };
+  }
+
   function uuid() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
     const b = crypto.getRandomValues(new Uint8Array(16));
@@ -419,7 +516,9 @@ const Core = (() => {
       1: 'Good: measured by a survey',
       2: 'Fair: an older survey, or estimated close to measured depths',
       3: 'Poor: estimated between survey lines. Reefs between them can be missing',
-      4: 'Rough: a 250 m grid compiled from charts and surveys. Reefs and banks smaller than about 500 m can be missing, and it can be several metres out near the coast',
+      4: /\b30 ?m\b/.test(src.src || '')
+        ? 'Rough: a 30 m grid compiled from charts and surveys. Reefs and banks smaller than about 100 m can be missing'
+        : 'Rough: a 250 m grid compiled from charts and surveys. Reefs and banks smaller than about 500 m can be missing, and it can be several metres out near the coast',
     }[acc] || 'None: no survey here, so the depth is unknown';
     const dist = near === null ? null : near <= 100 ? 'within 100 m' : near >= 5000 ? 'more than 2 km away' : `up to ${near} m away`;
     return [`Source: ${src.src || 'unknown'}`, `Accuracy: ${how}.`, dist ? `Nearest measured depth: ${dist}.` : null].filter(Boolean);
@@ -1197,7 +1296,7 @@ const Core = (() => {
   return { distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
     emptyRoute, cleanRoute, cleanMark, parseBackup, exportBackup, exportGpx, parseGpx, mergeById, mergeMarks,
     GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, depthText, checkRoute, pos,
-    fold, placeKind, placeZoom, searchPlaces, sourceLines,
+    fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,
     alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,

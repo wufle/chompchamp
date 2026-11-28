@@ -374,7 +374,9 @@ class ChartReader(private val file: File) {
                 1 -> "Good: measured by a survey"
                 2 -> "Fair: an older survey, or estimated close to measured depths"
                 3 -> "Poor: estimated between survey lines. Reefs between them can be missing"
-                4 -> "Rough: a 250 m grid compiled from charts and surveys. Reefs and banks smaller than about 500 m " +
+                4 -> if (Regex("\\b30 ?m\\b").containsMatchIn(src["src"] as? String ?: ""))
+                    "Rough: a 30 m grid compiled from charts and surveys. Reefs and banks smaller than about 100 m can be missing"
+                else "Rough: a 250 m grid compiled from charts and surveys. Reefs and banks smaller than about 500 m " +
                     "can be missing, and it can be several metres out near the coast"
                 else -> "None: no survey here, so the depth is unknown"
             }

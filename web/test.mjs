@@ -233,6 +233,26 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   const box = C.aisPad({ s: -32.2, w: 115.5, n: -32, e: 115.8 });
   near(box.n - box.s, 0.3, 1e-9); assert.ok(C.aisContains(box, { s: -32.2, w: 115.5, n: -32, e: 115.8 })); assert.ok(!C.aisContains(box, { s: -33, w: 115.5, n: -32, e: 115.8 }));
 }
+// Positions typed in common formats (Geo.parseLatLon in the app takes the same)
+{
+  const at = (t) => { const r = C.parseLatLon(t); return r && [Math.round(r.lat * 1e4) / 1e4, Math.round(r.lon * 1e4) / 1e4, r.assumedSouth]; };
+  const here = [-32.0533, 115.7491, false];
+  for (const t of ['-32.0533, 115.7491', '-32.0533 115.7491', '32.0533S 115.7491E', '32.0533° S, 115.7491° E', 'S 32.0533 E 115.7491',
+    "32°03.198'S 115°44.946'E", "S32°03.198' E115°44.946'", '32 03.198 S 115 44.946 E', '-32 03.198, 115 44.946', '-32 03.198 115 44.946',
+    '115.7491, -32.0533', '115.7491E 32.0533S', 'lat -32.0533 lon 115.7491', 'geo:-32.0533,115.7491', '3203.198S 11544.946E',
+    '3203.198,S,11544.946,E', '-32,0533 115,7491', '32º03.198’S 115º44.946’E', '−32.0533, 115.7491', "32° 03.198' S, 115° 44.946' E"]) {
+    assert.deepEqual(at(t), here, t);
+  }
+  for (const t of ["32°3'11.88\"S 115°44'56.76\"E", '32 3 11.88 S 115 44 56.76 E', '32°3′11.88″S 115°44′56.76″E']) assert.deepEqual(at(t), here, t);
+  assert.deepEqual(at('32.0533 115.7491'), [-32.0533, 115.7491, true]);   // no sign near Australia: south
+  assert.deepEqual(at('N 32.0533 E 115.7491'), [32.0533, 115.7491, false]);
+  assert.deepEqual(at('51.5, -0.12'), [51.5, -0.12, false]);
+  assert.deepEqual(at('32S115E'), [-32, 115, false]);
+  for (const t of ['ramp mandurah', '32', 'Rottnest', '91, 115', '-32.05, 200', '32 61.0 S 115 0 E', '-32.5 03.0 115 44', '32 03 S', 'route 66', '']) {
+    assert.equal(C.parseLatLon(t), null, t);
+  }
+}
+
 // Chart sections: the name says which, and each place is answered by the section that has something there
 {
   assert.equal(C.chartSection({ name: 'ChompChamp chart wa-south' }), 'wa-south');

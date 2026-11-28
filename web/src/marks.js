@@ -145,22 +145,44 @@
   let placeQuery = '', placeHitTimer = 0;
   function openPlaces() {
     placeQuery = '';
-    const search = el('input.search', { type: 'search', placeholder: 'Town, harbour, boat ramp, island, bay…', ariaLabel: 'Search places', autocomplete: 'off', enterKeyHint: 'search' });
+    const search = el('input.search', { type: 'search', placeholder: 'Town, harbour, boat ramp, island, bay… or a position', ariaLabel: 'Search places', autocomplete: 'off', enterKeyHint: 'search' });
     const list = el('div', {});
     const results = () => C.searchPlaces(DATA.places.features, placeQuery, lastPos() || mapCentre(), 60);
     const fillPlaces = () => {
-      if (!placeQuery.trim()) { list.replaceChildren(el('p.note', {}, 'Type part of a name. Searching "ramp" with a town, like "ramp mandurah", finds its boat ramps.')); return; }
-      const hits = results(), from = lastPos() || mapCentre();
-      list.replaceChildren(...(hits.length ? hits.map((f) => {
+      if (!placeQuery.trim()) {
+        list.replaceChildren(el('p.note', {}, 'Type part of a name. Searching "ramp" with a town, like "ramp mandurah", finds its boat ramps.'),
+          el('p.note', {}, "Or type a position, like -32.0533, 115.7491 or 32°03.198'S 115°44.946'E, in degrees, minutes or seconds."));
+        return;
+      }
+      const hits = results(), from = lastPos() || mapCentre(), pos = C.parseLatLon(placeQuery);
+      const posRow = pos ? [el('button.place', { type: 'button', onclick: () => goPosition(pos) }, el('span', {}, `Position ${C.fmtPos(pos)}`),
+        el('span.small', {}, [pos.assumedSouth ? 'Taken as south' : null,
+          `${C.fmtNm(C.distanceNm(from, pos))} ${lastPos() ? 'from the boat' : 'from map centre'}`].filter(Boolean).join(' · ')))] : [];
+      list.replaceChildren(...posRow, ...(hits.length ? hits.map((f) => {
         const p = f.properties, [lon, lat] = f.geometry.coordinates;
         const sub = [C.placeKind(p.kind), p.near && !p.name.includes(p.near) ? `near ${p.near}` : null, `${C.fmtNm(C.distanceNm(from, { lat, lon }))} ${lastPos() ? 'from the boat' : 'from map centre'}`].filter(Boolean).join(' · ');
         return el('button.place', { type: 'button', onclick: () => goPlace(f) }, el('span', {}, p.name), el('span.small', {}, sub), p.detail ? el('span.small', {}, p.detail) : '');
-      }) : [el('p.note', {}, `Nothing called "${placeQuery.trim()}". Try fewer letters.`)]));
+      }) : pos ? [] : [el('p.note', {}, `Nothing called "${placeQuery.trim()}". Try fewer letters.`)]));
     };
     search.addEventListener('input', () => { placeQuery = search.value; fillPlaces(); });
-    search.addEventListener('keydown', (e) => { if (e.key === 'Enter') { const h = results()[0]; if (h) goPlace(h); search.blur(); } });
+    search.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const pos = C.parseLatLon(placeQuery), h = results()[0];
+      if (pos) goPosition(pos); else if (h) goPlace(h);
+      search.blur();
+    });
     panel.show(PLACES, (rows) => { rows.view(list); fillPlaces(); }, { header: el('div.phdr', {}, search) });
     if (!TOUCH || IOS) setTimeout(() => search.focus(), 50);
+  }
+  /** A typed position: go there, ring it, and show what a long press there shows (depth, add a mark, navigate). */
+  function goPosition(pos) {
+    const p = { lat: pos.lat, lon: pos.lon };
+    unfollow();
+    if (PHONE) panel.hide();
+    map.easeTo({ center: [p.lon, p.lat], zoom: Math.min(15, Math.max(map.getZoom(), 12)), duration: 1200 });
+    setData('place-hit', [point(p, { name: C.fmtPos(p) })]);
+    clearTimeout(placeHitTimer); placeHitTimer = setTimeout(() => setData('place-hit', []), 20000);
+    if (state.mode !== 'route') map.once('moveend', () => onLongPress(p, map.project([p.lon, p.lat])));
   }
   function goPlace(f) {
     const [lon, lat] = f.geometry.coordinates, p = f.properties;

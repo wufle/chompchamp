@@ -411,6 +411,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (!layers.isOn(MapOverlay.PLACES)) Toast.makeText(this@MainActivity,
                 "${p.name}. Place names are off in Layers.", Toast.LENGTH_SHORT).show()
         }
+        override fun goToPosition(p: LatLon) {
+            val m = map ?: return
+            m.locationComponent.takeIf { locationActive }?.cameraMode = CameraMode.NONE
+            val target = LatLng(p.lat, p.lon)
+            val name = "${Geo.formatDdm(p.lat, true)}  ${Geo.formatDdm(p.lon, false)}"
+            m.style?.let { places.showHit(it, Places.Place(name, "position", 0, null, null, p, "")) }
+            mapView.removeCallbacks(clearPlaceHit)
+            mapView.postDelayed(clearPlaceHit, 20_000)
+            val zoom = maxOf(m.cameraPosition.zoom, 12.0).coerceAtMost(15.0)
+            // Then what a long press there shows: depth, tide, add a mark, navigate here.
+            m.animateCamera(CameraUpdateFactory.newLatLngZoom(target, zoom), 1200, object : MapLibreMap.CancelableCallback {
+                override fun onCancel() = Unit
+                override fun onFinish() = onMapLongPress(target)
+            })
+        }
     })
 
     private fun refreshOverlays() {
