@@ -3006,8 +3006,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 text = labels[i]
                 textSize = 11f
                 gravity = Gravity.CENTER
-                setTextColor(ContextCompat.getColor(this@MainActivity, R.color.ui_surface))
-                setBackgroundColor(ContextCompat.getColor(this@MainActivity, ids[i]))
+                val bg = ContextCompat.getColor(this@MainActivity, ids[i])
+                // Dark text on the light colours, white on the dark ones (whichever reads better).
+                setTextColor(if (androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.2)
+                    ContextCompat.getColor(this@MainActivity, R.color.ui_surface) else android.graphics.Color.WHITE)
+                setBackgroundColor(bg)
             }, LinearLayout.LayoutParams(0, (20 * dp).toInt(), 1f))
             addView(TextView(this@MainActivity).apply {
                 text = " kn"; textSize = 11f; setTextColor(look.muted)

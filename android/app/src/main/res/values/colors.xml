@@ -21,15 +21,16 @@
     <color name="ais_teal">#00796B</color>
     <color name="ais_light_blue">#4FC3F7</color>
 
-    <!-- Wind streaks by speed: under 5, 5-10, 10-15, 15-20, 20-25, 25-30, 30-40, over 40 kn (map only, not controls). -->
-    <color name="wind_0">#E3F2FD</color>
-    <color name="wind_1">#B3E5FC</color>
-    <color name="wind_2">#80DEEA</color>
-    <color name="wind_3">#A5D6A7</color>
-    <color name="wind_4">#FFF59D</color>
-    <color name="wind_5">#FFCC80</color>
-    <color name="wind_6">#EF9A9A</color>
-    <color name="wind_7">#CE93D8</color>
+    <!-- Wind by speed, green for light through yellow and orange to red for strong, purple for gales: under 5, 5-10,
+         10-15, 15-20, 20-25, 25-30, 30-40, over 40 kn. Streaks, forecast chart and legend (map only, not controls). -->
+    <color name="wind_0">#1E9E4A</color>
+    <color name="wind_1">#6CBF3A</color>
+    <color name="wind_2">#C8C21A</color>
+    <color name="wind_3">#F2A20C</color>
+    <color name="wind_4">#F26B0F</color>
+    <color name="wind_5">#E02424</color>
+    <color name="wind_6">#B0161E</color>
+    <color name="wind_7">#8E24AA</color>
 
     <!-- Wave height shading: 0, 0.5, 1, 1.5, 2, 3, 4, 6+ m (map only, not controls). -->
     <color name="wave_0">#B3E5FC</color>

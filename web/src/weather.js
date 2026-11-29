@@ -90,7 +90,8 @@
   $('credit').onclick = () => showWindTidePanel();
 
   // ---- Wind streaks drifting across the map, coloured by speed (WindView) -------------------------------------------------------
-  const WIND_STOPS = [0, 5, 10, 15, 20, 25, 30, 40], WIND_COLOURS = ['#E3F2FD', '#B3E5FC', '#80DEEA', '#A5D6A7', '#FFF59D', '#FFCC80', '#EF9A9A', '#CE93D8'];
+  // Green for light winds through yellow and orange to red for strong, purple for 40 kn and over (colors.xml wind_0 .. wind_7).
+  const WIND_STOPS = [0, 5, 10, 15, 20, 25, 30, 40], WIND_COLOURS = ['#1E9E4A', '#6CBF3A', '#C8C21A', '#F2A20C', '#F26B0F', '#E02424', '#B0161E', '#8E24AA'];
   const WAVE_STOPS = [0, 0.5, 1, 1.5, 2, 3, 4, 6], WAVE_COLOURS = ['#B3E5FC', '#4FC3F7', '#26A69A', '#9CCC65', '#FFEE58', '#FFA726', '#EF5350', '#AB47BC'];
   const mercY = (lat) => (Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * 180) / Math.PI;
   const latOf = (my) => ((2 * Math.atan(Math.exp((my * Math.PI) / 180)) - Math.PI / 2) * 180) / Math.PI;
@@ -370,7 +371,13 @@
     requestAnimationFrame(cv.redraw);
     return cv;
   }
-  const legend = (colours, labels, unit) => el('div.legend', {}, colours.map((col, i) => el('span', { style: `background:${col}` }, labels[i])), el('em', {}, unit));
+  /** Dark text on a light colour, white on a dark one: whichever reads better (relative luminance over 0.2). */
+  const inkOn = (hex) => {
+    const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? 'var(--surface)' : '#fff';
+  };
+  const legend = (colours, labels, unit) => el('div.legend', {}, colours.map((col, i) => el('span', { style: `background:${col};color:${inkOn(col)}` }, labels[i])), el('em', {}, unit));
 
   // ---- The Wind, waves & tide panel ---------------------------------------------------------------------------------------------------
   const WIND_PANEL = 'Wind, waves & tide';
