@@ -326,7 +326,7 @@
         : [action('ruler', 'Measure', 'Measure bearing and distance (EBL / VRM)', openMeasure)];
     } else if (state.mode === 'route') {
       summary = routeSummary();
-      acts = [action('undo', 'Undo', 'Undo last change', undoLast), action('delete', 'Clear', 'Clear route', async () => { if (await confirmBox(null, 'Clear the route?', 'Clear')) { snapshot(); state.plan.waypoints = []; planChanged(); } }),
+      acts = [action('undo', 'Undo', 'Undo last change', undoLast), action('delete', 'Clear', 'Clear route', async () => { if (await confirmBox(null, 'Clear the route?' + alsoStopsNav(state.plan.id), 'Clear')) { snapshot(); state.plan.waypoints = []; planChanged(); stopNavigatingRoute(state.plan.id); } }),
         action('folder', 'Routes', 'Saved routes', (e) => showRoutesMenu(e.currentTarget)), action('check', 'Check', 'Check route', checkRoute),
         action('play', 'Go', 'Start navigating', () => startNavigation(state.plan))];
     } else if (state.mode === 'nav') {
@@ -365,7 +365,7 @@
   // ---- Navigation ----------------------------------------------------------------------------------------------------------------------
   function startNavigation(r) {
     if (!r.waypoints.length) { snack('Add waypoints first'); return; }
-    nav.start({ name: r.name || 'Route', waypoints: r.waypoints.map((w, i) => ({ lat: w.lat, lon: w.lon, name: w.name || `WP${i + 1}` })) }, lastPos());
+    nav.start({ id: r.id, name: r.name || 'Route', waypoints: r.waypoints.map((w, i) => ({ lat: w.lat, lon: w.lon, name: w.name || `WP${i + 1}` })) }, lastPos());
     lastNav = null;
     if (state.mode !== 'nav') modeAfterNav = state.mode === 'fish' ? 'fish' : 'chart';
     saveNav();
@@ -374,6 +374,15 @@
     if (gps.fix) onFix({ coords: { latitude: gps.fix.lat, longitude: gps.fix.lon, accuracy: gps.fix.acc, speed: null, heading: null } });
   }
   function stopNavigation() { nav.stop(); lastNav = null; saveNav(); setMode(modeAfterNav); }
+  /** '…This also stops navigating it.' when [id] is the route being followed, for a confirm message. */
+  const alsoStopsNav = (id) => (id && nav.route && nav.route.id === id ? '\n\nThis also stops navigating it.' : '');
+  /** Stop following the route [id] (cleared or deleted), staying in the current mode unless it's Navigate. */
+  function stopNavigatingRoute(id) {
+    if (!id || !nav.route || nav.route.id !== id) return false;
+    nav.stop(); lastNav = null; saveNav();
+    if (state.mode === 'nav') setMode(modeAfterNav); else { drawRoute(); drawNav(); updateFields(); refreshModePanel(); }
+    return true;
+  }
   function navChanged() { lastNav = null; saveNav(); const p = lastPos(); if (p) { lastNav = nav.update(p, gps.sog, gps.cog, setting('arrival_nm')); } drawNav(); updateFields(); refreshModePanel(); }
   function saveNav() { state.nav = nav.toJSON(); state.modeAfterNav = modeAfterNav; save(); }
   const goTo = (p, name = 'Target') => startNavigation({ name: 'Go to', waypoints: [{ lat: p.lat, lon: p.lon, name: name.slice(0, 24) }] });

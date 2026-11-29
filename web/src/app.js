@@ -632,15 +632,26 @@
         const i = state.routes.findIndex((r) => r.name === name);
         state.plan.name = name;
         // A new name saves a copy; the same name replaces that route.
+        const oldId = state.plan.id;
         if (i < 0) state.plan.id = C.uuid();
         const copy = C.cleanRoute({ ...state.plan, id: i >= 0 ? state.routes[i].id : state.plan.id });
         if (i >= 0) { state.routes[i] = copy; state.plan.id = copy.id; } else state.routes.push(copy);
+        // Still the route being followed: keep it tied to the saved one, so deleting that stops it.
+        if (nav.route && nav.route.id === oldId) { nav.route.id = state.plan.id; saveNav(); }
         planChanged(); toast(`Saved "${name}"`);
       }] : null,
       saved ? ['Open saved route…', async () => { const r = await pickRoute('Open route'); if (r) { state.plan = C.cleanRoute(r); undo.length = 0; planChanged(); zoomToRoute(state.plan); } }] : null,
       has ? ['Reverse route', () => { snapshot(); state.plan.waypoints.reverse(); planChanged(); }] : null,
-      ['New route', async () => { if (await confirmBox(null, 'Start a new route? Unsaved changes are lost.', 'New route')) { state.plan = C.emptyRoute(); undo.length = 0; planChanged(); } }],
-      saved ? ['Delete saved route…', async () => { const r = await pickRoute('Delete route'); if (r) { state.routes = state.routes.filter((x) => x.id !== r.id); save(); toast(`Deleted "${r.name}"`); } }] : null,
+      ['New route', async () => { if (await confirmBox(null, 'Start a new route? Unsaved changes are lost.' + alsoStopsNav(state.plan.id), 'New route')) { const old = state.plan.id; state.plan = C.emptyRoute(); undo.length = 0; planChanged(); stopNavigatingRoute(old); } }],
+      saved ? ['Delete saved route…', async () => {
+        const r = await pickRoute('Delete route');
+        if (!r) return;
+        state.routes = state.routes.filter((x) => x.id !== r.id); save();
+        // The deleted route is gone everywhere: not left open in the planner or still being followed.
+        if (state.plan.id === r.id) { state.plan = C.emptyRoute(); undo.length = 0; planChanged(); }
+        const stopped = stopNavigatingRoute(r.id);
+        toast(`Deleted "${r.name}"` + (stopped ? ' and stopped navigating it' : ''));
+      }] : null,
       has ? ['Waypoint list…', showWaypoints] : null,
     ]);
   }

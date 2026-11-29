@@ -64,6 +64,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity(), LocationListener {
@@ -493,7 +494,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 actions = listOf(
                     ModeAction(R.drawable.ic_undo, "Undo", "Undo last waypoint") { undoWaypoint() },
                     ModeAction(R.drawable.ic_delete, "Clear", "Clear route") {
-                        confirm("Clear the route?") { plan.waypoints.clear(); planChanged() }
+                        confirm("Clear the route?" + alsoStopsNav(plan.id)) {
+                            plan.waypoints.clear(); planChanged(); stopNavigatingRoute(plan.id)
+                        }
                     },
                     ModeAction(R.drawable.ic_folder, "Routes", "Saved routes") { showRoutesMenu(modeButtons) },
                     ModeAction(R.drawable.ic_check, "Check", "Check route") { checkRoute() },
@@ -683,18 +686,31 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val routes = store.routes()
                     plan.name = name
                     val existing = routes.indexOfFirst { r -> r.name == name }
-                    val saved = plan.duplicate(newId = existing < 0)
+                    // A new name saves a copy; the same name replaces that route. Either way the open route takes
+                    // the saved one's id, so deleting the saved route later also clears it here.
+                    val saved = Route(if (existing >= 0) routes[existing].id else UUID.randomUUID().toString(), name,
+                        plan.waypoints.map { w -> w.copy() }.toMutableList())
                     if (existing >= 0) routes[existing] = saved else routes.add(saved)
                     store.saveRoutes(routes)
+                    val oldId = plan.id
+                    plan = saved.duplicate()
+                    if (navigator.route?.id == oldId) navigator.setRouteId(saved.id)
                     planChanged()
                     Toast.makeText(this, "Saved \"$name\"", Toast.LENGTH_SHORT).show()
                 }
                 1 -> pickSavedRoute("Open route") { r -> plan = r.duplicate(); planChanged(); zoomToRoute(plan) }
                 2 -> { plan.waypoints.reverse(); planChanged() }
-                3 -> confirm("Start a new route? Unsaved changes are lost.") { plan = Route(); planChanged() }
+                3 -> confirm("Start a new route? Unsaved changes are lost." + alsoStopsNav(plan.id)) {
+                    val old = plan.id
+                    plan = Route(); planChanged(); stopNavigatingRoute(old)
+                }
                 4 -> pickSavedRoute("Delete route") { r ->
                     store.saveRoutes(store.routes().filter { x -> x.id != r.id })
-                    Toast.makeText(this, "Deleted \"${r.name}\"", Toast.LENGTH_SHORT).show()
+                    // The deleted route is gone everywhere: not left open in the planner or still being followed.
+                    if (plan.id == r.id) { plan = Route(); planChanged() }
+                    val stopped = stopNavigatingRoute(r.id)
+                    Toast.makeText(this, "Deleted \"${r.name}\"" + if (stopped) " and stopped navigating it" else "",
+                        Toast.LENGTH_SHORT).show()
                 }
             }
             true
@@ -797,6 +813,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
         navigator.stop()
         lastNav = null
         setMode(modeAfterNav)
+    }
+
+    /** " It also stops navigating it." when [routeId] is the route being followed, for a confirm message. */
+    private fun alsoStopsNav(routeId: String) =
+        if (navigator.route?.id == routeId) "\n\nThis also stops navigating it." else ""
+
+    /** Stop following the route [routeId] (cleared or deleted), staying in the current mode unless it's Navigate. */
+    private fun stopNavigatingRoute(routeId: String): Boolean {
+        if (navigator.route?.id != routeId) return false
+        navigator.stop()
+        lastNav = null
+        if (mode == AppMode.NAVIGATE) setMode(modeAfterNav) else { refreshOverlays(); refreshModePanel() }
+        return true
     }
 
     private var modeAfterNav = AppMode.CHART

@@ -43,6 +43,9 @@ class Navigator(private val settings: Settings) {
 
     fun stop() { route = null }
 
+    /** The route being followed was saved under a new id (same waypoints). */
+    fun setRouteId(id: String) { route = route?.copy(id = id) }
+
     fun skip(): Boolean {
         val r = route ?: return false
         if (activeIndex >= r.waypoints.lastIndex) return false
