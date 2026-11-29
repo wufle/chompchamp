@@ -15,7 +15,7 @@ Sources:
     them, and the 30 m grid, where they reach.
   * AusBathyTopo 30m (Perth) 2026, Geoscience Australia, CC BY 4.0 (28 to 34 S, west of 116 E). Its LiDAR and
     multibeam cells count as survey; the rest of it is the base. Read a window at a time from the zip online.
-  * OpenStreetMap coastline and river/harbour outlines, ODbL 1.0
+  * OpenStreetMap coastline, breakwaters and groynes, and river/harbour outlines, ODbL 1.0
   * AusBathyTopo 250 m (already clipped to WA) where there is nothing better, sea only
 
 Depth is never made up for rivers and harbours: water with no soundings nearby is drawn as
@@ -224,6 +224,7 @@ def fetch_osm(path, bbox):
  way["natural"="water"][!"water"]({b});
  relation["natural"="water"][!"water"]({b});
  way["waterway"="dock"]({b});
+ way["man_made"~"^(breakwater|groyne)$"]({b});
 );out geom;"""
     tries = 3 * len(OVERPASS)
     for attempt in range(tries):
@@ -257,9 +258,15 @@ def polys_of(g):
 
 def osm_shapes(elements, frame):
     """-> (land incl. rivers as holes, river/harbour water) clipped to frame."""
-    coast, water, untagged = [], [], []
+    coast, water, untagged, walls = [], [], [], []
     for el in elements:
         t = el.get("tags", {})
+        if t.get("man_made") in ("breakwater", "groyne"):
+            if el["type"] == "way":
+                c = ring(el.get("geometry", []))
+                if len(c) > 1:
+                    walls.append(c)
+            continue
         # natural=water with no water=* is a marina, canal estate or harbour basin (Mandurah), or a lake:
         # kept only where it joins the sea or a river, below.
         bare = t.get("natural") == "water" and "water" not in t
@@ -324,7 +331,33 @@ def osm_shapes(elements, frame):
     parts = polys_of(inland.buffer(0.00025))
     connected = unary_union([p for p in parts if p.intersects(sea)])
     inland = inland.intersection(connected)
-    return land.difference(inland), inland, sea
+    # Breakwaters and groynes mapped only as man_made=*, not as coastline, are land too: a boat can't go through
+    # them. Added after the harbour water is cut out, so a wall inside a harbour polygon stays.
+    walls = wall_shapes(walls).intersection(frame)
+    if not walls.is_empty:
+        log("breakwaters and groynes", len(polys_of(walls)))
+    return unary_union([land.difference(inland), walls]), inland, sea
+
+
+WALL_HALF_M = 6   # a breakwater mapped as a line becomes a strip 12 m wide (most are 10 to 30 m at the waterline)
+
+
+def wall_shapes(ways):
+    """man_made=breakwater/groyne ways -> land. A closed way is an area unless it is a thin ring around a basin
+    (its area much more than its outline times a wall's width); anything else is a line, widened."""
+    out = []
+    for c in ways:
+        lat = np.radians(np.mean([p[1] for p in c]))
+        half = WALL_HALF_M / 111320
+        line = LineString(c)
+        if len(c) > 3 and c[0] == c[-1]:
+            poly = Polygon(c).buffer(0)
+            area_m2 = poly.area * 111320 ** 2 * np.cos(lat)
+            if not poly.is_empty and area_m2 < line.length * 111320 * 40:
+                out.append(poly.union(line.buffer(half / 4)))
+                continue
+        out.append(line.buffer(half))
+    return unary_union(out) if out else Polygon()
 
 
 AREAS = {"SC": "Swan and Canning rivers", "CS": "Cockburn Sound", "FR": "Fremantle", "WB": "Warnbro Sound",
@@ -614,7 +647,7 @@ def main():
     lat = (s + n) / 2
     log(region, "grid", shape, f"{res * 111000:.0f} m")
 
-    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, f"osm_{w}_{s}_{e}_{n}.json"), cfg["bbox"]), frame)
+    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, f"osm_v2_{w}_{s}_{e}_{n}.json"), cfg["bbox"]), frame)
     land_m = rasterize([land], shape, transform=T, dtype="uint8").astype(bool)
     river_m = rasterize([inland], shape, transform=T, dtype="uint8").astype(bool) if not inland.is_empty \
         else np.zeros(shape, bool)
