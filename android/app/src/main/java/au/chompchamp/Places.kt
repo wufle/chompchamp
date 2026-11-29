@@ -88,9 +88,13 @@ class Places(private val ctx: Context) {
         fun labelZoom(rank: Int) = when (rank) { 1 -> 5f; 2 -> 7f; 3 -> 9f; 4 -> 10.5f; 5 -> 12f; else -> 13.5f }
 
         /** Lower case, no accents or punctuation, so "Hillarys", "hillary's" and "Hillarys," all match. */
+        private val MARKS = Regex("\\p{M}+")
+        private val DROP = Regex("['’`.]")
+        private val GAPS = Regex("[^a-z0-9]+")
+
         fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD)
-            .replace(Regex("\\p{M}+"), "").lowercase(Locale.ROOT)
-            .replace(Regex("['’`.]"), "").replace(Regex("[^a-z0-9]+"), " ").trim()
+            .replace(MARKS, "").lowercase(Locale.ROOT)
+            .replace(DROP, "").replace(GAPS, " ").trim()
     }
 
     val all: List<Place> by lazy {
@@ -129,8 +133,11 @@ class Places(private val ctx: Context) {
                 else -> 3
             }
         }
-        return hits.sortedWith(compareBy<Place>({ score(it) }, { it.rank / 2 },
-            { p -> from?.let { Geo.distanceNm(it, p.pos) } ?: 0.0 }, { it.name })).take(limit)
+        // Scored once each: a short query matches thousands of places, too many to fold the name on every comparison.
+        class Hit(val p: Place, val score: Int, val nm: Double)
+        return hits.map { p -> Hit(p, score(p), from?.let { Geo.distanceNm(it, p.pos) } ?: 0.0) }
+            .sortedWith(compareBy<Hit>({ it.score }, { it.p.rank / 2 }, { it.nm }, { it.p.name }))
+            .take(limit).map { it.p }
     }
 
     fun install(s: Style, scale: Float) {
