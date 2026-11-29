@@ -134,8 +134,9 @@ right-clicks.
    (marine park orders ban fishing park-wide, then allow it back by schedule).
 2. `build_bathy.sh`: statewide AusBathyTopo 250 m bands, contours and land.
 3. `build_metro.py REGION` (`--list` names them): detailed areas in `REGIONS`, from Kalbarri and the Abrolhos round to
-   Esperance. Detail boxes (~10 m) sit on DoT 5 m grids and soundings with OpenStreetMap coast; shelf boxes (~25 m,
-   `shelf=True`) cover the shelf between them and leave the detail boxes out. Also LiDAR and multibeam cells from
+   Esperance. Detail boxes (~10 m) sit on DoT 5 m grids and soundings with OpenStreetMap coast (breakwaters, groynes,
+   jetties and bare-rock islets from OSM and DoT's DOT-020 count as land); shelf boxes (~25 m, `shelf=True`) cover the
+   shelf between them and leave the detail boxes out. Also LiDAR and multibeam cells from
    AusBathyTopo 30m (Perth) 2026 (28 to 34 S, west of 116 E, read in windows from the zip online), and AusSeabed survey
    grids (`SURVEYS`: downloaded zips, the shallower wins where two overlap). Every box uses every survey and the 30 m
    grid where they reach, so neighbouring boxes fade into the same surface where they meet. DoT soundings are in MGA zone 49 (Abrolhos),
@@ -143,7 +144,8 @@ right-clicks.
    over interpolated soundings (logged agreement ~0.1 m median), keeping soundings over 1 m shallower. At sea, sparse
    soundings fade into the background grid over `sea_gap_m`. Boxes fade into the 250 m chart at the outside edge and
    into a shared reference surface where two boxes meet, so they join. Never invents depths for rivers; smoothing is
-   shoal-biased. `CHART_DEBUG_TIF=z.tif` saves the final grid to look at. Outputs go to `build/detail/`, with
+   shoal-biased. Depth bands are simplified together (`coverage_simplify`): one at a time they pull apart and
+   show white slivers. `CHART_DEBUG_TIF=z.tif` saves the final grid to look at. Outputs go to `build/detail/`, with
    `<region>_check.json` (measured depths for `check_chart.mjs`).
 4. `clip_metro.py`: cuts the detailed boxes out of the statewide layers.
 5. `split_sections.py` + `build_tiles.sh`: cut everything at the section lines (`sections.py`: `wa-south`, `wa-north`; later

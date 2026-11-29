@@ -15,7 +15,8 @@ Sources:
     them, and the 30 m grid, where they reach.
   * AusBathyTopo 30m (Perth) 2026, Geoscience Australia, CC BY 4.0 (28 to 34 S, west of 116 E). Its LiDAR and
     multibeam cells count as survey; the rest of it is the base. Read a window at a time from the zip online.
-  * OpenStreetMap coastline, breakwaters and groynes, and river/harbour outlines, ODbL 1.0
+  * OpenStreetMap coastline, breakwaters, groynes, jetties, rocks and islets, and river/harbour outlines, ODbL 1.0
+  * WA Department of Transport Coastal Infrastructure (DOT-020): breakwaters, groynes, jetties and wharves, CC BY 4.0
   * AusBathyTopo 250 m (already clipped to WA) where there is nothing better, sea only
 
 Depth is never made up for rivers and harbours: water with no soundings nearby is drawn as
@@ -224,7 +225,10 @@ def fetch_osm(path, bbox):
  way["natural"="water"][!"water"]({b});
  relation["natural"="water"][!"water"]({b});
  way["waterway"="dock"]({b});
- way["man_made"~"^(breakwater|groyne)$"]({b});
+ way["man_made"~"^(breakwater|groyne|pier)$"]({b});
+ way["natural"="bare_rock"]({b});
+ way["place"~"^(island|islet)$"]({b});
+ relation["place"~"^(island|islet)$"]({b});
 );out geom;"""
     tries = 3 * len(OVERPASS)
     for attempt in range(tries):
@@ -244,6 +248,55 @@ def fetch_osm(path, bbox):
             time.sleep(20)
 
 
+DOT_CI = ("https://public-services.slip.wa.gov.au/public/rest/services/SLIP_Public_Services/Infrastructure_and_Utilities/"
+          "MapServer/34/query")
+# Coastal Infrastructure DOT (DOT-020): breakwaters, offshore breakwaters, groynes, jetties and wharves. Seawalls are on
+# the shore, and bridges are passed under.
+DOT_CI_TYPES = ("BKW", "OBW", "GRN", "JET", "WHF")
+
+
+def fetch_dot_structures(path, bbox):
+    """DoT coastal structures in the box -> polygons. Kept in the region's raw folder like the OSM download."""
+    if not os.path.exists(path):
+        w, s, e, n = bbox
+        m = 0.01
+        feats, off = [], 0
+        while True:
+            q = {"where": "structype IN (%s)" % ",".join(f"'{t}'" for t in DOT_CI_TYPES),
+                 "geometry": f"{w - m},{s - m},{e + m},{n + m}", "geometryType": "esriGeometryEnvelope", "inSR": "4326",
+                 "spatialRel": "esriSpatialRelIntersects", "outFields": "structype,assetdesc,status", "outSR": "4326",
+                 "f": "geojson", "resultOffset": off, "resultRecordCount": 1000}
+            for attempt in range(4):
+                try:
+                    req = urllib.request.Request(DOT_CI + "?" + urllib.parse.urlencode(q), headers=UA)
+                    with urllib.request.urlopen(req, timeout=120) as r:
+                        got = json.load(r)
+                    if "features" not in got:
+                        raise RuntimeError(str(got)[:200])
+                    break
+                except Exception as ex:  # noqa: BLE001
+                    if attempt == 3:
+                        raise
+                    log("DoT structures retry", ex)
+                    time.sleep(10 * (attempt + 1))
+            feats += got["features"]
+            if len(got["features"]) < 1000:
+                break
+            off += len(got["features"])
+        json.dump({"type": "FeatureCollection", "features": feats}, open(path, "w"))
+    out = []
+    for f in json.load(open(path))["features"]:
+        st = ((f.get("properties") or {}).get("status") or "").lower()
+        # Only what is still there (DoT's records are from 2012-14).
+        if not f.get("geometry") or st in ("removed", "decommissioned", "preliminary"):
+            continue
+        g = shapely.geometry.shape(f["geometry"]).buffer(0)
+        if not g.is_empty:
+            out.append(g)
+    log("DoT breakwaters, groynes, jetties and wharves", len(out))
+    return unary_union(out) if out else Polygon()
+
+
 def ring(geom):
     return [(p["lon"], p["lat"]) for p in geom if p]
 
@@ -258,14 +311,21 @@ def polys_of(g):
 
 def osm_shapes(elements, frame):
     """-> (land incl. rivers as holes, river/harbour water) clipped to frame."""
-    coast, water, untagged, walls = [], [], [], []
+    coast, water, untagged, walls, piers, rocks = [], [], [], [], [], []
     for el in elements:
         t = el.get("tags", {})
-        if t.get("man_made") in ("breakwater", "groyne"):
+        if t.get("man_made") in ("breakwater", "groyne", "pier"):
             if el["type"] == "way":
                 c = ring(el.get("geometry", []))
                 if len(c) > 1:
-                    walls.append(c)
+                    (piers if t["man_made"] == "pier" else walls).append(c)
+            continue
+        # Rocks and islets mapped as an area but not as coastline (Sugar Loaf Rock): land too. Islands that are
+        # coastline already are land; adding their outline again changes nothing.
+        if t.get("natural") != "coastline" and (t.get("natural") == "bare_rock" or t.get("place") in ("island", "islet")):
+            g = area_shape(el)
+            if not g.is_empty:
+                rocks.append(g)
             continue
         # natural=water with no water=* is a marina, canal estate or harbour basin (Mandurah), or a lake:
         # kept only where it joins the sea or a river, below.
@@ -282,15 +342,7 @@ def osm_shapes(elements, frame):
             if len(c) > 3 and c[0] == c[-1]:
                 into.append(Polygon(c).buffer(0))
         elif el["type"] == "relation":
-            rings = {"outer": [], "inner": []}
-            for mem in el.get("members", []):
-                if mem["type"] == "way" and mem.get("geometry"):
-                    c = ring(mem["geometry"])
-                    if len(c) > 1:
-                        rings["inner" if mem.get("role") == "inner" else "outer"].append(LineString(c))
-            outer = unary_union(list(polygonize(unary_union(rings["outer"])))) if rings["outer"] else Polygon()
-            inner = unary_union(list(polygonize(unary_union(rings["inner"])))) if rings["inner"] else Polygon()
-            into.append(outer.difference(inner).buffer(0))
+            into.append(area_shape(el))
     # Coastline ways have land on their LEFT. Cut the frame into faces, then let each face
     # be voted land or sea by points just either side of the coastline segments.
     clipped = unary_union([c.intersection(frame) for c in coast])
@@ -331,24 +383,44 @@ def osm_shapes(elements, frame):
     parts = polys_of(inland.buffer(0.00025))
     connected = unary_union([p for p in parts if p.intersects(sea)])
     inland = inland.intersection(connected)
-    # Breakwaters and groynes mapped only as man_made=*, not as coastline, are land too: a boat can't go through
-    # them. Added after the harbour water is cut out, so a wall inside a harbour polygon stays.
+    # Breakwaters, groynes, jetties and wharves mapped only as man_made=*, not as coastline, are land too: a boat
+    # can't go through them. Added after the harbour water is cut out, so a wall inside a harbour polygon stays.
     walls = wall_shapes(walls).intersection(frame)
-    if not walls.is_empty:
-        log("breakwaters and groynes", len(polys_of(walls)))
-    return unary_union([land.difference(inland), walls]), inland, sea
+    piers = wall_shapes(piers, PIER_HALF_M).intersection(frame)
+    rocks = unary_union(rocks).intersection(frame) if rocks else Polygon()
+    for what, g in (("breakwaters and groynes", walls), ("jetties", piers), ("rocks and islets", rocks)):
+        if not g.is_empty:
+            log(what, len(polys_of(g)))
+    return unary_union([land.difference(inland), walls, piers, rocks]), inland, sea
+
+
+def area_shape(el):
+    """A closed way or a multipolygon relation (outer minus inner rings) -> polygon, or empty."""
+    if el["type"] == "way":
+        c = ring(el.get("geometry", []))
+        return Polygon(c).buffer(0) if len(c) > 3 and c[0] == c[-1] else Polygon()
+    rings = {"outer": [], "inner": []}
+    for mem in el.get("members", []):
+        if mem["type"] == "way" and mem.get("geometry"):
+            c = ring(mem["geometry"])
+            if len(c) > 1:
+                rings["inner" if mem.get("role") == "inner" else "outer"].append(LineString(c))
+    outer = unary_union(list(polygonize(unary_union(rings["outer"])))) if rings["outer"] else Polygon()
+    inner = unary_union(list(polygonize(unary_union(rings["inner"])))) if rings["inner"] else Polygon()
+    return outer.difference(inner).buffer(0)
 
 
 WALL_HALF_M = 6   # a breakwater mapped as a line becomes a strip 12 m wide (most are 10 to 30 m at the waterline)
+PIER_HALF_M = 3   # a jetty or pontoon mapped as a line: 6 m wide
 
 
-def wall_shapes(ways):
-    """man_made=breakwater/groyne ways -> land. A closed way is an area unless it is a thin ring around a basin
+def wall_shapes(ways, half_m=WALL_HALF_M):
+    """man_made=breakwater/groyne/pier ways -> land. A closed way is an area unless it is a thin ring around a basin
     (its area much more than its outline times a wall's width); anything else is a line, widened."""
     out = []
     for c in ways:
         lat = np.radians(np.mean([p[1] for p in c]))
-        half = WALL_HALF_M / 111320
+        half = half_m / 111320
         line = LineString(c)
         if len(c) > 3 and c[0] == c[-1]:
             poly = Polygon(c).buffer(0)
@@ -647,7 +719,10 @@ def main():
     lat = (s + n) / 2
     log(region, "grid", shape, f"{res * 111000:.0f} m")
 
-    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, f"osm_v2_{w}_{s}_{e}_{n}.json"), cfg["bbox"]), frame)
+    land, inland, sea = osm_shapes(fetch_osm(os.path.join(raw, f"osm_v3_{w}_{s}_{e}_{n}.json"), cfg["bbox"]), frame)
+    # Structures OSM doesn't have (the offshore breakwaters at James Point, Bunbury and Esperance...): land too.
+    land = unary_union([land, fetch_dot_structures(os.path.join(raw, f"dot_ci_{w}_{s}_{e}_{n}.json"),
+                                                   cfg["bbox"]).intersection(frame)])
     land_m = rasterize([land], shape, transform=T, dtype="uint8").astype(bool)
     river_m = rasterize([inland], shape, transform=T, dtype="uint8").astype(bool) if not inland.is_empty \
         else np.zeros(shape, bool)
@@ -898,19 +973,32 @@ def main():
 
     def bands():
         hi_all = float(depth.max())
+        polys, props = [], []
         for lo, hi in zip(BANDS, BANDS[1:]):
             if lo > hi_all:
                 break
             pts_l, off_l = gen.filled(lo, hi)
             for p, o in zip(pts_l, off_l):
                 rings = [p[o[i]:o[i + 1]] for i in range(len(o) - 1)]
-                poly = Polygon(rings[0], [r for r in rings[1:] if Polygon(r).area >= min_area / 3])
-                if poly.area < min_area / 3:
+                # The same test as for the holes, so a band left out leaves no hole in the one around it.
+                if Polygon(rings[0]).area < min_area / 3:
                     continue
-                poly = poly.simplify(res * 0.2)
+                poly = Polygon(rings[0], [r for r in rings[1:] if Polygon(r).area >= min_area / 3])
                 if not poly.is_valid:
                     poly = poly.buffer(0)
-                yield poly, {"dmin": lo, "dmax": hi}, None
+                poly = shapely.set_precision(poly, 1e-6)
+                if poly.is_empty:
+                    continue
+                polys.append(poly)
+                props.append({"dmin": lo, "dmax": hi})
+        # Simplified together so neighbouring bands keep sharing their edges. Each simplified on its own, they
+        # pulled apart into hairline gaps that showed the background as white slivers.
+        simple = shapely.coverage_simplify(np.array(polys, dtype=object), res * 0.2, simplify_boundary=False)
+        log("depth bands", len(polys), "vertices", int(shapely.get_num_coordinates(np.array(polys, dtype=object)).sum()),
+            "->", int(shapely.get_num_coordinates(simple).sum()))
+        for g, pr in zip(simple, props):
+            if not g.is_empty:
+                yield g, pr, None
 
     def lines():
         for lv in sorted(LINES + FINE + MID):

@@ -9,7 +9,7 @@ PY=${PY:-python3}
 mkdir -p "$OUT"
 HERE=$(dirname "$0")
 
-ATTR='Depth © Geoscience Australia (AusBathyTopo and AusSeabed surveys, incorporating AHO data), Australian Hydrographic Office, WA Department of Transport (CC BY 4.0). Coast © OpenStreetMap contributors. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia.'
+ATTR='Depth © Geoscience Australia (AusBathyTopo and AusSeabed surveys, incorporating AHO data), Australian Hydrographic Office, WA Department of Transport (CC BY 4.0). Coast © OpenStreetMap contributors and WA Department of Transport. Zones: WA DPIRD, DBCA (CC BY-NC 4.0), Parks Australia.'
 
 echo ">> Splitting into sections"
 "$PY" "$HERE/split_sections.py" "$WORK"
