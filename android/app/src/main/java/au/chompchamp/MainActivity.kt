@@ -2737,7 +2737,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun setUpWind() {
         wind = Wind(File(filesDir, "wind"), userAgent, io)
         wind.post = { r -> runOnUiThread(r) }
-        wind.onChanged = { updateWind(fetch = false); refreshWindTidePanel() }
+        // The view may have moved on while a fetch ran: check it again (updateWind does, with fetch).
+        wind.onChanged = { updateWind(); refreshWindTidePanel() }
         windView = WindView(this)
         windView.host = object : WindView.Host {
             override fun toLatLon(x: Float, y: Float) =
@@ -2798,10 +2799,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (!force && !((layers.isOn(MapOverlay.WIND) || layers.isOn(MapOverlay.WAVES)) && started)) return
         val b = map?.projection?.visibleRegion?.latLngBounds ?: return
         if (!b.latitudeSouth.isFinite() || b.latitudeNorth <= b.latitudeSouth) return
-        wind.ensure(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, force,
+        val wait = wind.ensure(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, force,
             wantWaves = layers.isOn(MapOverlay.WAVES))
+        // Too soon after the last fetch: try again then, for whatever is in view by that time.
+        windView.removeCallbacks(windRetry)
+        if (wait > 0) windView.postDelayed(windRetry, wait)
         if (wind.busy) updateWind(fetch = false)
     }
+
+    private val windRetry = Runnable { fetchWindForView() }
 
     private fun windLabel(t: Long) = SimpleDateFormat("EEE h a", Locale.getDefault()).format(Date(t))
 

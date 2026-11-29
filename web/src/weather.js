@@ -31,8 +31,12 @@
   function fetchWindForView(force = false) {
     if (!force && !(windOn() || wavesOn())) return;
     const b = map.getBounds(), w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
+    clearTimeout(windRetry);
     if (!force && C.windFits(wind.forecast, w, s, e, n, wavesOn())) return;
-    if (wind.busy || (!force && Date.now() - wind.lastTry < 120000) || navigator.onLine === false) return;
+    if (wind.busy || navigator.onLine === false) return;   // checked again when the fetch ends, or when back online
+    const wait = wind.lastTry + 120000 - Date.now();
+    // Too soon after the last fetch: try again then, for whatever is in view by that time.
+    if (!force && wait > 0) { windRetry = setTimeout(() => fetchWindForView(), wait); return; }
     wind.busy = true; wind.lastTry = Date.now();
     windChanged();
     const g = C.windGrid(w, s, e, n);
@@ -64,8 +68,10 @@
       }
       wind.busy = false;
       windChanged();
+      fetchWindForView();   // the view may have moved on while this ran
     })();
   }
+  let windRetry = 0;
   map.on('moveend', () => fetchWindForView());
   addEventListener('online', () => fetchWindForView());
 

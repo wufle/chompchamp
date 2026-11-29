@@ -182,6 +182,52 @@ class WindForecast(
 }
 
 /**
+ * Which box to fetch a forecast for, and whether the one kept still does for a view. Plain logic, mirrored by windGrid
+ * and windFits in the planner's core.js (keep them in step; tested in WindBoxTest and web/test.mjs).
+ */
+object WindBox {
+    /** At most this far from the view's centre (so a box up to 12° a side), on a grid of no more than 17 x 17 points. */
+    const val MAX_HALF = 6.0
+
+    class Grid(val w: Double, val s: Double, val nx: Int, val ny: Int, val step: Double) {
+        val e get() = w + (nx - 1) * step
+        val n get() = s + (ny - 1) * step
+    }
+
+    /** A box a bit bigger than the view, from 0.6° to 12° a side; points 0.1° (the model's 9 km) to 0.75° apart. */
+    fun grid(w: Double, s: Double, e: Double, n: Double): Grid {
+        val cLat = (s + n) / 2
+        val cLon = (w + e) / 2
+        val halfW = ((e - w) * 0.65).coerceIn(0.3, MAX_HALF)
+        val halfH = ((n - s) * 0.65).coerceIn(0.3, MAX_HALF)
+        val step = max(0.1, max(halfW, halfH) * 2 / 16)
+        val bw = floor((cLon - halfW) / step) * step
+        val bs = floor((cLat - halfH) / step) * step
+        return Grid(bw, bs, ceil(halfW * 2 / step).toInt() + 1, ceil(halfH * 2 / step).toInt() + 1, step)
+    }
+
+    /**
+     * The kept forecast does for this view: fresh, covering the view (or, zoomed out past what one forecast covers,
+     * the middle 12° of it) give or take a fifth, and with its points no more than half as far apart again as a new
+     * fetch would have them, so zooming in on a coarse forecast gets a finer one.
+     */
+    fun fits(f: WindForecast?, w: Double, s: Double, e: Double, n: Double, wantWaves: Boolean, now: Long): Boolean {
+        f ?: return false
+        val fresh = now - f.fetched < 3 * WindForecast.HOUR && f.tEnd - now > 24 * WindForecast.HOUR &&
+            !(wantWaves && f.waves == null)
+        if (!fresh) return false
+        val cLat = (s + n) / 2
+        val cLon = (w + e) / 2
+        val hw = min((e - w) / 2, MAX_HALF)
+        val hh = min((n - s) / 2, MAX_HALF)
+        val covers = cLon - hw >= f.w - hw * 0.4 && cLon + hw <= f.e + hw * 0.4 &&
+            cLat - hh >= f.s - hh * 0.4 && cLat + hh <= f.n + hh * 0.4
+        val step = if (f.nx > 1) (f.e - f.w) / (f.nx - 1) else 0.0
+        return covers && step <= grid(w, s, e, n).step * 1.5 + 1e-9
+    }
+}
+
+/**
  * Wind forecasts from Open-Meteo (ECMWF IFS 9 km, CC BY 4.0). The app keeps the last one it fetched, so the wind
  * still shows at sea with no signal: open the map over your area while online before you go.
  */
@@ -195,6 +241,7 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
     @Volatile var lastError: String? = null
         private set
     private var lastTry = 0L
+    private val RETRY_MS = 2 * 60_000L
 
     /** Called on the main thread when a new forecast arrives (or a fetch fails). */
     var onChanged: (() -> Unit)? = null
@@ -206,34 +253,20 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
     }
 
     /**
-     * Fetch a forecast for this view if the one we have doesn't cover it, is more than 3 hours old, or
-     * runs out within a day. Tries at most every 2 minutes (every 20 after a failure would be kinder, but
-     * the view usually just moved).
+     * Fetch a forecast for this view if the one we have doesn't cover it ([WindBox.fits]), is more than 3 hours old,
+     * or runs out within a day. Tries at most every 2 minutes. Returns 0, or how long to wait before calling again
+     * when it was too soon to try (call again then, so the area now in view still gets a forecast).
      */
-    fun ensure(w: Double, s: Double, e: Double, n: Double, force: Boolean = false, wantWaves: Boolean = false) {
+    fun ensure(w: Double, s: Double, e: Double, n: Double, force: Boolean = false, wantWaves: Boolean = false): Long {
         val now = System.currentTimeMillis()
-        val f = forecast
-        val cLat = (s + n) / 2
-        val cLon = (w + e) / 2
-        val fresh = f != null && now - f.fetched < 3 * WindForecast.HOUR && f.tEnd - now > 24 * WindForecast.HOUR &&
-            !(wantWaves && f.waves == null)
-        val vw = e - w
-        val vh = n - s
-        // Mostly inside the forecast's box. Zoomed out past what one forecast covers, the centre is enough.
-        val fits = f != null && f.covers(cLat, cLon) && ((vw > 3.5 || vh > 3.5) ||
-            (w >= f.w - vw * 0.2 && e <= f.e + vw * 0.2 && s >= f.s - vh * 0.2 && n <= f.n + vh * 0.2))
-        if (!force && fresh && fits) return
-        if (busy || (!force && now - lastTry < 2 * 60_000)) return
+        if (!force && WindBox.fits(forecast, w, s, e, n, wantWaves, now)) return 0
+        if (busy) return 0   // onChanged follows, and the caller checks again then
+        val wait = lastTry + RETRY_MS - now
+        if (!force && wait > 0) return wait
         busy = true
         lastTry = now
-        // A box a bit bigger than the view, at most 4° a side, on a grid of no more than 17 x 17 points.
-        val halfW = ((e - w) * 0.65).coerceIn(0.3, 2.0)
-        val halfH = ((n - s) * 0.65).coerceIn(0.3, 2.0)
-        val step = max(0.1, max(halfW, halfH) * 2 / 16)
-        val bw = floor((cLon - halfW) / step) * step
-        val bs = floor((cLat - halfH) / step) * step
-        val nx = ceil(halfW * 2 / step).toInt() + 1
-        val ny = ceil(halfH * 2 / step).toInt() + 1
+        val g = WindBox.grid(w, s, e, n)
+        val bw = g.w; val bs = g.s; val step = g.step; val nx = g.nx; val ny = g.ny
         io.execute {
             val result = runCatching { fetch(bw, bs, step, nx, ny) }
             post?.invoke(Runnable {
@@ -243,6 +276,7 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
                 onChanged?.invoke()
             })
         }
+        return 0
     }
 
     private fun fetch(w: Double, s: Double, step: Double, nx: Int, ny: Int): WindForecast {

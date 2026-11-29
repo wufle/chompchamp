@@ -238,6 +238,16 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(C.windShort(w), '15 G20 W');
   assert.ok(C.windFits({ ...f, fetched: 0, t0: 0, hours: 200 }, 115.5, -32.2, 115.9, -31.9, true, 1000));
   assert.ok(!C.windFits({ ...f, fetched: 0, t0: 0, hours: 200 }, 118, -32.2, 118.4, -31.9, true, 1000));
+  // The same views as WindBoxTest.kt: zoomed out, panned, zoomed back in
+  const kept = (w, s, e, n) => { const k = C.windGrid(w, s, e, n); return { ...k, fetched: 0, t0: 0, hours: 200, waves: {} }; };
+  const perth = kept(115.5, -32.2, 115.9, -31.9), fitsK = (k, w, s, e, n) => C.windFits(k, w, s, e, n, false, 1000);
+  assert.ok(fitsK(perth, 115.5, -32.2, 115.9, -31.9));
+  assert.ok(!fitsK(perth, 112, -36, 126, -20));
+  const wide = C.windGrid(105, -40, 135, -10);
+  assert.ok(wide.nx <= 17 && wide.ny <= 17 && wide.e - wide.w >= 11.9 && wide.n - wide.s >= 11.9);
+  const wa = kept(112, -36, 126, -20);
+  assert.ok(fitsK(wa, 112, -36, 126, -20)); assert.ok(fitsK(wa, 113, -35, 127, -19));
+  assert.ok(!fitsK(wa, 112, -24, 126, -8)); assert.ok(!fitsK(wa, 115.5, -32.2, 115.9, -31.9));
   assert.equal(C.scaleBar(20, 96).label, '1 nm'); assert.equal(C.scaleBar(15, 96).label, '0.5 nm'); near(C.scaleBar(15, 96).px, 926 / 15, 0.1); assert.equal(C.scaleBar(0.5, 96).label, '20 m');
 }
 // AIS

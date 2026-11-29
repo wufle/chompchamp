@@ -1169,10 +1169,12 @@ const Core = (() => {
   }
 
   // ---- Wind.kt: a forecast on a grid over the area on screen ------------------------------------------------
-  /** The grid to fetch for a view (Wind.ensure): a box a bit bigger than the view, at most 4° a side, at most 17 x 17 points. */
+  /** At most this far from the view's centre (a box up to 12° a side), on a grid of no more than 17 x 17 points (WindBox.MAX_HALF). */
+  const WIND_MAX_HALF = 6;
+  /** The grid to fetch for a view (WindBox.grid): a box a bit bigger than the view, 0.6° to 12° a side, points 0.1° to 0.75° apart. */
   function windGrid(w, s, e, n) {
     const cLat = (s + n) / 2, cLon = (w + e) / 2;
-    const halfW = Math.min(2, Math.max(0.3, (e - w) * 0.65)), halfH = Math.min(2, Math.max(0.3, (n - s) * 0.65));
+    const halfW = Math.min(WIND_MAX_HALF, Math.max(0.3, (e - w) * 0.65)), halfH = Math.min(WIND_MAX_HALF, Math.max(0.3, (n - s) * 0.65));
     const step = Math.max(0.1, (Math.max(halfW, halfH) * 2) / 16);
     const bw = Math.floor((cLon - halfW) / step) * step, bs = Math.floor((cLat - halfH) / step) * step;
     const nx = Math.ceil((halfW * 2) / step) + 1, ny = Math.ceil((halfH * 2) / step) + 1;
@@ -1180,14 +1182,19 @@ const Core = (() => {
     for (let r = 0; r < ny; r++) for (let c = 0; c < nx; c++) pts.push({ lat: bs + r * step, lon: bw + c * step });
     return { w: bw, s: bs, e: bw + (nx - 1) * step, n: bs + (ny - 1) * step, nx, ny, step, pts };
   }
-  /** Does the kept forecast still do for this view? (fresh, and mostly covering it) */
+  /**
+   * Does the kept forecast still do for this view (WindBox.fits)? Fresh, covering the view (zoomed out past what one forecast
+   * covers, the middle 12° of it) give or take a fifth, and with points no more than half as far apart again as a new fetch's.
+   */
   function windFits(f, w, s, e, n, wantWaves, now = Date.now()) {
     if (!f) return false;
     const fresh = now - f.fetched < 3 * 3600000 && windEnd(f) - now > 24 * 3600000 && !(wantWaves && !f.waves);
-    const vw = e - w, vh = n - s, cLat = (s + n) / 2, cLon = (w + e) / 2;
-    const fits = windCovers(f, cLat, cLon) && ((vw > 3.5 || vh > 3.5) ||
-      (w >= f.w - vw * 0.2 && e <= f.e + vw * 0.2 && s >= f.s - vh * 0.2 && n <= f.n + vh * 0.2));
-    return fresh && fits;
+    if (!fresh) return false;
+    const cLat = (s + n) / 2, cLon = (w + e) / 2;
+    const hw = Math.min((e - w) / 2, WIND_MAX_HALF), hh = Math.min((n - s) / 2, WIND_MAX_HALF);
+    const covers = cLon - hw >= f.w - hw * 0.4 && cLon + hw <= f.e + hw * 0.4 && cLat - hh >= f.s - hh * 0.4 && cLat + hh <= f.n + hh * 0.4;
+    const step = f.nx > 1 ? (f.e - f.w) / (f.nx - 1) : 0;
+    return covers && step <= windGrid(w, s, e, n).step * 1.5 + 1e-9;
   }
   /** Open-Meteo answers one place as an object and several as an array. */
   const asList = (j) => (Array.isArray(j) ? j : [j]);
