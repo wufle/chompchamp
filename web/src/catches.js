@@ -108,7 +108,7 @@
     for (const i of [species, count, cm, when]) { i.addEventListener('input', show); i.addEventListener('change', show); }
     show();
     const cap = (label, input) => el('label.cap', {}, el('span', {}, label), input);
-    const where = (c.lat !== undefined ? C.fmtPos(c) : 'No position (no GPS fix)') + (c.depth ? `\nDepth (est.): ${c.depth}${/^[\d>]/.test(c.depth) ? ' m' : ''}` : '');
+    const where = (c.lat !== undefined ? C.fmtPos(c) : 'No position (no GPS fix)') + (c.depth ? `\nDepth (est.): ${C.Units.depthBandText(c.depth)}` : '');
     const a = await dialog(isNew ? 'Mark' : 'Edit catch', [sp, bl, species, el('div.trio', {}, cap('How many', count), cap('Length (cm)', cm), cap('Weight (kg)', kg)),
       bait, notes, el('label.swrow', {}, el('span', {}, 'Released'), released), box, when, el('p.small', {}, where)],
     [['Cancel', null], ['Save', true, 'primary']], { dismissable: !isNew });
@@ -151,7 +151,7 @@
 
   async function viewCatch(c) {
     const r = checkOf(c, state.catches.filter((x) => x.id !== c.id));
-    const info = [timeText(c.time), C.catchDetails(c), c.bait ? `Bait: ${c.bait}` : '', c.depth ? `Depth (est.): ${c.depth}${/^[\d>]/.test(c.depth) ? ' m' : ''}` : '',
+    const info = [timeText(c.time), C.catchDetails(c), c.bait ? `Bait: ${c.bait}` : '', c.depth ? `Depth (est.): ${C.Units.depthBandText(c.depth)}` : '',
       c.lat !== undefined ? C.fmtPos(c) : '', c.notes, c.photos ? `${c.photos.length} photo${c.photos.length === 1 ? '' : 's'} on the phone` : ''].filter(Boolean).join('\n');
     const m = markOf(c);
     await dialog(C.catchTitle(c), (close) => [el('p.msg.muted', {}, info), limitsBox(r, c.released), actionList(close, [
@@ -190,7 +190,7 @@
   const clock = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   function summary(start, end, duration, dist, moving, avg, max, n) {
     const first = start > 0 ? `${clock(start)} to ${C.fmtClock(end)} · ${dur(duration)}\n` : '';
-    const speeds = [avg !== null ? `average ${avg.toFixed(1)} kn under way` : null, max > 0 ? `top ${max.toFixed(1)} kn` : null].filter(Boolean).join(' · ');
+    const speeds = [avg !== null ? `average ${C.Units.speedText(avg)} under way` : null, max > 0 ? `top ${C.Units.speedText(max)}` : null].filter(Boolean).join(' · ');
     return first + C.fmtNm(dist) + (moving > 0 ? ` · ${dur(moving)} under way` : '') + (speeds ? `\n${speeds}` : '') + (n > 0 ? `\n${nCatches(n)} logged` : '');
   }
   function showTrips() {
@@ -227,7 +227,7 @@
         rows.section('Totals');
         const fish = state.catches.reduce((a, c) => a + c.count, 0), rel = state.catches.filter((c) => c.released).reduce((a, c) => a + c.count, 0);
         rows.note(`${state.trips.length} trips · ${C.fmtNm(state.trips.reduce((a, t) => a + t.nm, 0))} · ${Math.floor(state.trips.reduce((a, t) => a + C.tripDuration(t), 0) / 3600000)} h · ` +
-          `top speed ${Math.max(...state.trips.map((t) => t.maxKn)).toFixed(1)} kn\n${nCatches(fish)} (fish), ${rel} released`);
+          `top speed ${C.Units.speedText(Math.max(...state.trips.map((t) => t.maxKn)))}\n${nCatches(fish)} (fish), ${rel} released`);
       }
       rows.note('Recording starts when you tap Record, start a route, or mark a catch (Settings: Start recording a trip). While it records, a red light at the ' +
         'top left of the map slowly flashes, with the time; press and hold it to stop. A trip left with no GPS for longer than the break in Settings is saved and stopped by itself. ' +
@@ -247,7 +247,7 @@
       const chart = speedChart(points, (i) => {
         const p = points[i], kn = C.trackSpeeds(points)[i];
         reading.textContent = [new Date(p.t).toLocaleTimeString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }),
-          kn !== null ? `${kn.toFixed(1)} kn` : null, C.fmtPos(p).replace('  ', ' ')].filter(Boolean).join('  ');
+          kn !== null ? C.Units.speedText(kn) : null, C.fmtPos(p).replace('  ', ' ')].filter(Boolean).join('  ');
         setTripCursor(p);
       });
       const reading = el('p.reading', {}, 'Drag along the chart to see when, where and how fast');
@@ -279,7 +279,8 @@
     if (order.length < 2) return null;
     const t0 = points[order[0]].t, t1 = points[order[order.length - 1]].t;
     if (t1 <= t0) return null;
-    const top = Math.max(5, Math.ceil(Math.max(0, ...speeds.filter((s) => s !== null)) / 5) * 5);
+    // A round top in the speed unit picked (kept in knots, like the speeds).
+    const sk = C.Units.speed.per, top = Math.max(5, Math.ceil((Math.max(0, ...speeds.filter((s) => s !== null)) * sk) / 5) * 5) / sk;
     const cv = el('canvas.chart', { height: 130 });
     let cursor = -1;
     const draw = () => {
@@ -289,8 +290,8 @@
       const left = 24, right = W - 6, bottom = H - 16, ceil = 8;
       const x = (t) => left + ((right - left) * (t - t0)) / (t1 - t0), y = (kn) => bottom - (bottom - ceil) * Math.max(0, Math.min(1, kn / top));
       c.font = '10px system-ui, sans-serif'; c.fillStyle = '#9FB3C8'; c.strokeStyle = '#9FB3C83c'; c.textAlign = 'right';
-      for (const kn of [0, top / 2, top]) { c.beginPath(); c.moveTo(left, y(kn)); c.lineTo(right, y(kn)); c.stroke(); c.fillText(C.trimNum(kn), left - 4, y(kn) + 3.5); }
-      c.textAlign = 'left'; c.fillText('kn', left + 4, y(top) + 13);
+      for (const kn of [0, top / 2, top]) { c.beginPath(); c.moveTo(left, y(kn)); c.lineTo(right, y(kn)); c.stroke(); c.fillText(C.trimNum(Math.round(kn * C.Units.speed.per * 10) / 10), left - 4, y(kn) + 3.5); }
+      c.textAlign = 'left'; c.fillText(C.Units.speed.unit, left + 4, y(top) + 13);
       c.fillText(C.fmtClock(t0), left, H - 3); c.textAlign = 'right'; c.fillText(C.fmtClock(t1), right, H - 3);
       c.textAlign = 'center'; c.fillText(C.fmtClock((t0 + t1) / 2), (left + right) / 2, H - 3);
       c.beginPath();

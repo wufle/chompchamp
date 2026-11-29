@@ -1,44 +1,52 @@
   // ---- Display (Appearance.kt), Settings (Settings.kt), Layers, the ☰ menu, data, charts and About --------------------------------
   const OPTIONS = [
-    ['arrival_nm', 'Waypoint arrival radius', [0.02, 0.05, 0.1, 0.2, 0.5], ['37 m', '93 m (0.05 nm)', '0.1 nm', '0.2 nm', '0.5 nm'], 0.05],
-    ['plan_kn', 'Planning speed (route ETA)', [5, 8, 10, 15, 20, 25, 30], ['5 kn', '8 kn', '10 kn', '15 kn', '20 kn', '25 kn', '30 kn'], 15],
+    // Labels: a list, or for settings with a unit, a function of the value (in kn, nm or m) in the units picked.
+    ['arrival_nm', 'Waypoint arrival radius', [0.02, 0.05, 0.1, 0.2, 0.5], (v) => C.Units.distChoice(v), 0.05],
+    ['plan_kn', 'Planning speed (route ETA)', [5, 8, 10, 15, 20, 25, 30], (v) => C.Units.speedWhole(v), 15],
     ['course_up', 'Map orientation while navigating / fishing', [0, 1], ['North up', 'Course up'], 0],
     ['drift_window', 'Drift averaging window', [30, 60, 120, 300], ['30 s', '1 min', '2 min', '5 min'], 60],
     ['drift_project', 'Drift projection on map', [2, 5, 10, 15, 30], ['2 min', '5 min', '10 min', '15 min', '30 min'], 5],
     ['fish_zoom', 'Fish mode zoom', [14, 15, 16, 17], ['Wide', 'Medium', 'Close', 'Very close'], 16],
-    ['anchor_m', 'Anchor alarm radius', [20, 30, 50, 75, 100, 150], ['20 m', '30 m', '50 m', '75 m', '100 m', '150 m'], 50],
+    ['anchor_m', 'Anchor alarm radius', [20, 30, 50, 75, 100, 150], (v) => C.Units.short(v), 50],
     ['track_window', 'Track history shown', [1, 2, 5, 10, 15, 30, 60, 120, 240, 480, 720, -1],
       ['1 min', '2 min', '5 min', '10 min', '15 min', '30 min', '1 hour', '2 hours', '4 hours', '8 hours', '12 hours', 'Entire trip'], -1],
-    ['track_spacing', 'Track point spacing', [5, 10, 25, 50, 100], ['5 m (most detail)', '10 m', '25 m', '50 m', '100 m (longest history)'], 10],
+    ['track_spacing', 'Track point spacing', [5, 10, 25, 50, 100], (v) => C.Units.short(v) + (v === 5 ? ' (most detail)' : v === 100 ? ' (longest history)' : ''), 10],
     ['trip_start', 'Start recording a trip', [1, 0], ['When I start a route or mark a catch', 'Only when I tap Record'], 1],
     ['trip_split', 'Finish a trip by itself after a break of', [2, 4, 6, 12, -1], ['2 hours', '4 hours', '6 hours', '12 hours', 'Never'], 6],
-    ['safety_m', 'Safety depth (route check)', [2, 3, 5, 10, 20], ['2 m', '3 m', '5 m', '10 m', '20 m'], 5],
+    ['safety_m', 'Safety depth (route check)', [2, 3, 5, 10, 20], (v) => C.Units.depthText(v), 5],
     ['awake', 'Keep the screen on while the GPS is on', [1, 0], ['On', 'Off'], 1],
     ['sound', 'Beep with alerts', [1, 0], ['On', 'Off'], 1],
     ['ais_age', 'Hide AIS vessels not heard for', [10, 30, 60], ['10 min', '30 min', '60 min'], 30],
+    ...[['u_speed', 'Boat speed', 'speed'], ['u_wind', 'Wind speed', 'speed'], ['u_dist', 'Distance', 'distance'], ['u_depth', 'Depth', 'depth'],
+      ['u_height', 'Waves, tide and short lengths', 'height']].map(([k, title, kind]) => [k, title, C.UNIT_CHOICES[kind].map((u) => u.key), C.UNIT_CHOICES[kind].map((u) => u.label), 0]),
   ];
-  const SECTIONS = [['Navigation', ['arrival_nm', 'plan_kn', 'course_up', 'safety_m']], ['Fishing', ['fish_zoom', 'drift_window', 'drift_project', 'anchor_m']],
+  const SECTIONS = [['Units', ['u_speed', 'u_wind', 'u_dist', 'u_depth', 'u_height']], ['Navigation', ['arrival_nm', 'plan_kn', 'course_up', 'safety_m']], ['Fishing', ['fish_zoom', 'drift_window', 'drift_project', 'anchor_m']],
     ['Trips and track', ['trip_start', 'trip_split', 'track_window', 'track_spacing']], ['Vessels', ['ais_age']], ['This phone or computer', ['awake', 'sound']]];
   function setting(k) {
     const o = OPTIONS.find((x) => x[0] === k), v = state.settings[k];
     return o[2].includes(v) ? v : o[4];
   }
-  const settingLabel = (o) => o[3][o[2].indexOf(setting(o[0]))] ?? String(setting(o[0]));
+  const optionLabel = (o, v) => (typeof o[3] === 'function' ? o[3](v) : o[3][o[2].indexOf(v)] ?? String(v));
+  /** Units show just their symbol in the row ("kn"); the list to pick from has the full names. */
+  const settingLabel = (o) => { const l = optionLabel(o, setting(o[0])); return o[0].startsWith('u_') ? l.replace(/^.*\((.*)\)$/, '$1') : l; };
 
   function showSettings() {
     dialog('Settings', (close) => {
       const out = [];
       out.push(el('h3.sec', {}, 'GPS'), el('button.srow2', { type: 'button', onclick: () => { close(); if (gps.watch !== null) { stopGps(); snack('GPS off'); } else followBoat(); } },
         el('span', {}, gps.watch !== null ? 'Location is on: your boat shows on the map' : 'Location is off'), el('span.pill', {}, gps.watch !== null ? 'Turn off' : 'Turn on')));
+      const pills = [];
       for (const [heading, keys] of SECTIONS) {
         out.push(el('h3.sec', {}, heading));
         for (const k of keys) {
           const o = OPTIONS.find((x) => x[0] === k);
           const pill = el('span.pill', {}, settingLabel(o));
+          pills.push([o, pill]);
           out.push(el('button.srow2', { type: 'button', onclick: async () => {
-            const i = await pickOne(o[1], o[3], o[2].indexOf(setting(k)));
+            const i = await pickOne(o[1], o[2].map((v) => optionLabel(o, v)), o[2].indexOf(setting(k)));
             if (i === null) return;
-            state.settings[k] = o[2][i]; save(); pill.textContent = settingLabel(o); settingsChanged();
+            // A unit changes how the other settings read too, so every value is shown again.
+            state.settings[k] = o[2][i]; save(); C.Units.set(state.settings); for (const [po, pp] of pills) pp.textContent = settingLabel(po); settingsChanged();
           } }, el('span', {}, o[1]), pill));
         }
       }
@@ -48,6 +56,8 @@
     }, [['Done', null, 'primary']], { cls: 'tall' });
   }
   function settingsChanged() {
+    // Units: the field labels, contour labels, scale bar and anything open say them.
+    fields.relabel(); applyDepthUnit(); updateScaleBar(); windChanged(); updateFields();
     drawTrack(); drawNav(); drawAis(); refreshModePanel(); updateBanner(); keepAwake(gps.watch !== null);
     if ((state.mode === 'nav' || state.mode === 'fish') && gps.follow && gps.fix) moveToBoat(state.mode === 'fish' ? setting('fish_zoom') : map.getZoom());
     if (state.mode === 'route') refreshModePanel();
@@ -155,7 +165,7 @@
       const L = look(), m = modeLabel(state.mode);
       rows.section(`Data fields · ${m} mode`);
       rows.actionRow('Fields shown', String(FIELDS.filter(([k]) => fields.isVisible(k)).length), async () => {
-        const a = await pickMany(`Fields shown: ${m} mode`, FIELDS.map((f) => f[1].replace('  ', ' ')), FIELDS.map(([k]) => fields.isVisible(k)));
+        const a = await pickMany(`Fields shown: ${m} mode`, FIELDS.map((f) => fieldLabel(f).replace('  ', ' ')), FIELDS.map(([k]) => fields.isVisible(k)));
         if (a) { const c = fields.cfg(); c.vis = Object.fromEntries(FIELDS.map(([k], i) => [k, a[i]])); save(); fields.arrange(); updateFields(); refreshDisplayPanel(); }
       });
       rows.actionRow('Arrangement', fields.grouping[1], async () => {

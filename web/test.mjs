@@ -338,4 +338,25 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(C.sectionFor(-32.0533, 115.7491, ['wa']), null);
 }
 
+// Units: the same cases as UnitsTest.kt
+{
+  const U = C.Units;
+  U.set({});
+  assert.equal(U.speedOf(12.34), '12.3'); assert.equal(U.speedWhole(15), '15 kn'); assert.equal(U.windText(12.4), '12 kn');
+  assert.equal(U.distText(104 / 1852), '104 m'); assert.equal(U.distText(1.25), '1.25 nm'); assert.equal(U.dist(12.5), '12.5');
+  assert.equal(U.depthBand('20–25'), '20–25'); assert.equal(U.depthBandText('12–15'), '12–15 m'); assert.equal(U.depthBandText('>2000'), '>2000 m');
+  assert.equal(U.depthBandText('land'), 'land'); assert.equal(U.depthBandText('--'), '--');
+  assert.equal(U.heightText(1.5), '1.5 m'); assert.equal(U.tide(0.42), '+0.42'); assert.equal(U.short(50), '50 m');
+  assert.equal(U.distChoice(0.05), '93 m'); assert.equal(U.distChoice(0.1), '0.1 nm'); assert.equal(U.distChoice(0.02), '37 m');
+  U.set({ u_speed: 1, u_wind: 3, u_dist: 1, u_depth: 1, u_height: 1 });
+  assert.equal(U.speedOf(10), '18.5'); assert.equal(U.speedWhole(15), '28 km/h'); assert.equal(U.windText(20), '10 m/s');
+  assert.equal(U.distText(1), '1.85 km'); assert.equal(U.distText(90 / 1852), '295 ft');
+  assert.equal(U.depthBand('20–25'), '66–82'); assert.equal(U.depthText(5), '16 ft'); assert.equal(U.heightText(1.5), '4.9 ft');
+  assert.equal(U.tide(0.42), '+1.4'); assert.equal(U.short(50), '164 ft');
+  U.set({ u_speed: 2, u_wind: 3, u_dist: 2, u_depth: 2, u_height: 1 });
+  assert.equal(U.distText(1), '1.15 mi'); assert.equal(U.depthBand('5–10'), '2.7–5.5'); assert.equal(U.depthBand('>2000'), '>1094');
+  assert.equal(U.speedOf(10), '11.5');
+  U.set({});
+}
+
 console.log('planner tests passed');

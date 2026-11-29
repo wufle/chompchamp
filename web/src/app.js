@@ -57,6 +57,7 @@
     if (!['chart', 'route', 'nav', 'fish'].includes(state.mode)) state.mode = 'chart';
   } catch (e) { storageOk = false; }
   C.tidyGroups(state.groups, state.marks);
+  C.Units.set(state.settings);
   // Sizes and transparency of everything over the map (Appearance.kt); the Display panel sets them.
   const KNOBS = [['field_scale', 0.6, 2, 1], ['field_alpha', 0, 1, 0.7], ['control_scale', 0.7, 1.6, 1], ['control_alpha', 0.25, 1, 0.85],
     ['ais_scale', 0.5, 2, 1], ['catch_scale', 0.5, 2, 1], ['place_scale', 0.6, 2, 1], ['boat_scale', 0.5, 2.5, 1], ['boat_alpha', 0.3, 1, 1],
@@ -256,6 +257,14 @@
   const point = (p, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } });
   const placeSize = (k) => ['*', k, ['match', ['get', 'kind'], 'city', 16, 'town', 13.5, ['village', 'island', 'bay', 'water'], 12, 'suburb', 11.5, ['beach', 'jetty'], 10.5, 11]];
 
+  /** Contour labels in the depth unit picked (the chart gives metres): whole feet, fathoms to one place under 10. */
+  function applyDepthUnit() {
+    const U = C.Units.depth, v = ['*', ['to-number', ['get', 'depth']], U.per];
+    const text = U.unit === 'm' ? ['to-string', ['get', 'depth']] : U.unit === 'ft' ? ['to-string', ['round', v]]
+      : ['to-string', ['case', ['<', v, 10], ['/', ['round', ['*', v, 10]], 10], ['round', v]]];
+    for (const l of map.getStyle()?.layers || []) if (l.id.startsWith('contour-label@')) map.setLayoutProperty(l.id, 'text-field', text);
+  }
+
   function buildStyle() {
     const s = JSON.parse(JSON.stringify(DATA.style));
     s.glyphs = 'ccglyph://{fontstack}/{range}';
@@ -370,7 +379,7 @@
     if (e.id === 'own-boat') updateBoatIcon();
     if (e.id.startsWith('ais-')) addAisIcon(e.id);
   });
-  map.on('style.load', () => { applyLayers(); updateBoatIcon(); styleMeasure(); drawData(); });
+  map.on('style.load', () => { applyLayers(); applyDepthUnit(); updateBoatIcon(); styleMeasure(); drawData(); });
   map.on('moveend', () => { const c = map.getCenter(); state.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; save(); });
   const rebuildStyle = () => map.setStyle(buildStyle(), { diff: false });
 
@@ -589,7 +598,7 @@
     if (movingWaypoint !== null) return `Tap the new position for waypoint ${movingWaypoint + 1}`;
     if (!n) return HOVER ? 'Click the map to add waypoints. Click a waypoint to edit it, or drag it.' : 'Tap the map to add waypoints. Tap a waypoint to edit it.';
     const len = C.routeLengthNm(w);
-    return `${state.plan.name || 'Unsaved route'} · ${n} waypoint${n === 1 ? '' : 's'} · ${C.fmtNm(len)} · ${C.fmtDuration(len / setting('plan_kn'))} @ ${setting('plan_kn')} kn`;
+    return `${state.plan.name || 'Unsaved route'} · ${n} waypoint${n === 1 ? '' : 's'} · ${C.fmtNm(len)} · ${C.fmtDuration(len / setting('plan_kn'))} @ ${C.Units.speedWhole(setting('plan_kn'))}`;
   }
   function routeTap(p, pt) {
     if (movingWaypoint !== null) {
@@ -682,7 +691,7 @@
     if (job.stop || checking !== job) return;
     checking = null;
     panel.show('Route check', (rows) => {
-      if (!res.length) rows.text(`No land, shallow water (< ${setting('safety_m')} m), charted hazards or no-fishing zones found on the route.`);
+      if (!res.length) rows.text(`No land, shallow water (< ${C.Units.depthText(setting('safety_m'))}), charted hazards or no-fishing zones found on the route.`);
       for (const x of res) rows.view(el('button.issue', { type: 'button', onclick: () => { setData('issue', [point(x.at, {})]); unfollow(); map.easeTo({ center: [x.at.lon, x.at.lat], zoom: Math.max(map.getZoom(), 14) }); } },
         el(`span.tag.${x.level}`, {}, { stop: '⛔', warn: '⚠', info: 'ℹ' }[x.level]), el('span', {}, x.text)));
       rows.note('Depths are survey data around the South West\'s harbours, a 30 m model over the shelf from Kalbarri to Cape Leeuwin and a 250 m model elsewhere, measured from about mean sea level: expect less water at low tide. Small reefs, rocks and bars can be missed. Check official charts.');
@@ -787,14 +796,14 @@
     let r = null;
     if (reader) { try { r = await reader.at(p); } catch (e) { /* off the chart */ } }
     const depth = r && r.known ? depthOf(r) : '--';
-    const b = lastPos(), lines = [`Depth (est.): ${/^[\d>]/.test(depth) ? `${depth} m` : depth}`];
+    const b = lastPos(), lines = [`Depth (est.): ${C.Units.depthBandText(depth)}`];
     if (b) lines.push(C.fromBoat(b, p));
     const src = r && r.known && !r.land ? C.sourceLines(r.source) : [];
     if (src.length) lines.push('', ...src, 'Depths are from about mean sea level: less water at low tide.');
     const td = tideNow(p);
     if (td) {
       const now = r && r.known ? depthNow(p, r) : '--';
-      lines.push('', `Tide now (est.): ${td.h >= 0 ? '+' : ''}${td.h.toFixed(2)} m, ${td.rising ? 'rising' : 'falling'}${now !== '--' && now !== 'land' ? `. Depth now about ${now} m` : ''}`);
+      lines.push('', `Tide now (est.): ${C.Units.tide(td.h)} ${C.Units.height.unit}, ${td.rising ? 'rising' : 'falling'}${now !== '--' && now !== 'land' ? `. Depth now about ${now} ${C.Units.depth.unit}` : ''}`);
     }
     const t = shownTime(), w = C.windAt(wind.forecast, p.lat, p.lon, t), wv = C.wavesAt(wind.forecast, p.lat, p.lon, t);
     if (w) lines.push(`Wind ${windTime === null ? 'now' : windLabel(t)} (forecast): ${C.windText(w)}`);

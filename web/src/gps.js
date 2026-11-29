@@ -214,7 +214,7 @@
   // ---- Data fields ------------------------------------------------------------------------------------------------------------
   function updateFields() {
     const f = gps.fix, p = lastPos(), sog = gps.sog, cog = gps.cog, now = Date.now();
-    const one = (v) => (v === null || v === undefined ? '--.-' : v.toFixed(1));
+    const one = (v) => (v === null || v === undefined ? '--.-' : C.Units.speedOf(v));
     fields.set('sog', one(sog)); fields.set('sog_kmh', sog === null ? '--.-' : (sog * 1.852).toFixed(1));
     fields.set('cog', cog === null ? '---°' : C.fmtBearing(cog));
     fields.set('pos', f ? `${C.fmtDdm(f.lat, true)}\n${C.fmtDdm(f.lon, false)}` : 'No GPS fix');
@@ -222,12 +222,12 @@
     const s = trackStats();
     fields.set('trip', C.fieldNm(s.distanceNm));
     fields.set('trip_time', state.recording ? C.fmtDuration((now - recStart()) / 3600000) : '--');
-    fields.set('trip_avg', s.avgMovingKn === null ? '--.-' : s.avgMovingKn.toFixed(1));
-    fields.set('trip_max', s.maxKn > 0 ? s.maxKn.toFixed(1) : '--.-');
+    fields.set('trip_avg', one(s.avgMovingKn));
+    fields.set('trip_max', s.maxKn > 0 ? one(s.maxKn) : '--.-');
     const w = p && windAtNow(p), wv = p && wavesAtNow(p), td = p && tideNow(p);
     fields.set('wind', w ? C.windShort(w) : '--');
     fields.set('waves', wv ? C.wavesShort(wv) : '--');
-    fields.set('tide', td ? `${td.h >= 0 ? '+' : ''}${td.h.toFixed(2)} ${td.rising ? '↑' : '↓'}` : '--');
+    fields.set('tide', td ? `${C.Units.tide(td.h)} ${td.rising ? '↑' : '↓'}` : '--');
     const n = lastNav;
     if (n && nav.active) {
       fields.set('wpt', `${n.target.name} (${n.index + 1}/${n.count})`); fields.set('brg', C.fmtBearing(n.bearing)); fields.set('dtw', C.fieldNm(n.dtw));
@@ -235,13 +235,14 @@
       fields.set('eta_wpt', n.etaWpt ? C.fmtClock(n.etaWpt) : '--'); fields.set('eta_dest', n.etaDest ? C.fmtClock(n.etaDest) : '--'); fields.set('remain', C.fieldNm(n.remain));
     } else for (const k of ['wpt', 'brg', 'dtw', 'xte', 'vmg', 'ttg', 'eta_wpt', 'eta_dest', 'remain']) fields.set(k, placeholder(k));
     const d = drift.drift();
-    fields.set('drift', d ? d.kn.toFixed(1) : '--.-'); fields.set('drift_dir', d && d.kn >= 0.05 ? C.fmtBearing(d.dir) : '---°');
+    fields.set('drift', d ? one(d.kn) : '--.-'); fields.set('drift_dir', d && d.kn >= 0.05 ? C.fmtBearing(d.dir) : '---°');
     const marks = p ? visibleMarks() : [];
     const near = marks.reduce((a, m) => (!a || C.distanceNm(p, m) < C.distanceNm(p, a) ? m : a), null);
     fields.set('mark', near ? `${near.name}\n${C.distanceNm(p, near) * 1852 < 10 ? 'here' : `${C.fmtNm(C.distanceNm(p, near))} ${C.fmtBearing(C.bearing(p, near))}`}` : '--');
-    fields.set('anchor', state.anchor && p ? `${Math.round(C.distanceNm(state.anchor, p) * 1852)}` : 'off');
+    fields.set('anchor', state.anchor && p ? C.Units.shortValue(C.distanceNm(state.anchor, p) * 1852) : 'off');
     const r = gps.depth;
-    fields.set('depth', r ? depthOf(r) : '--');
+    // Kept in metres (marks and catches save it so); shown in the depth unit.
+    fields.set('depth', r ? C.Units.depthBand(depthOf(r)) : '--');
     fields.set('depth_now', r && p ? depthNow(p, r) : '--');
   }
   setInterval(() => { fields.set('time', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })); if (state.recording) { updateRecord(); fields.set('trip_time', C.fmtDuration((Date.now() - recStart()) / 3600000)); } }, 1000);
@@ -271,7 +272,7 @@
       const m = C.distanceNm(a, p) * 1852;
       if (m > setting('anchor_m')) {
         if (Date.now() - lastAnchorBuzz > 5000) { buzz(); lastAnchorBuzz = Date.now(); }
-        alert = [`⚓ ANCHOR DRAGGING\n${Math.round(m)} m from anchor`, 'info'];
+        alert = [`⚓ ANCHOR DRAGGING\n${C.Units.short(m)} from anchor`, 'info'];
       }
     }
     if (!alert && gps.zone && p) alert = gps.zone.notake ? [`⚠ NO FISHING ZONE\n${gps.zone.name}`, 'danger'] : [`Restricted area\n${gps.zone.name}`, 'warn'];
@@ -337,8 +338,8 @@
         action('skip_next', 'Next', 'Skip to next waypoint', () => { if (nav.skip()) navChanged(); })];
     } else {
       const d = drift.drift();
-      summary = (d ? (d.kn < 0.05 ? 'Not drifting' : `Drift ${d.kn.toFixed(1)} kn → ${C.fmtBearing(d.dir)}  (line shows ${setting('drift_project')} min)`) : lastPos() ? 'Measuring drift…' : 'Waiting for a GPS fix') +
-        (state.anchor ? `\nAnchor alarm ON · ${setting('anchor_m')} m` : '');
+      summary = (d ? (d.kn < 0.05 ? 'Not drifting' : `Drift ${C.Units.speedText(d.kn)} → ${C.fmtBearing(d.dir)}  (line shows ${setting('drift_project')} min)`) : lastPos() ? 'Measuring drift…' : 'Waiting for a GPS fix') +
+        (state.anchor ? `\nAnchor alarm ON · ${C.Units.short(setting('anchor_m'))}` : '');
       acts = [action('star', 'Mark', 'Mark a catch here', () => markCatch()),
         action('anchor', 'Anchor', state.anchor ? 'Turn anchor alarm off' : 'Set anchor alarm', toggleAnchor, !!state.anchor),
         action('refresh', 'Reset', 'Reset drift', () => { drift.reset(); refreshModePanel(); drawNav(); }),
@@ -387,7 +388,7 @@
       keepAwake(true);
     }
     save(); drawNav(); refreshModePanel(); updateBanner(); updateFields();
-    snack(state.anchor ? `Anchor alarm set: ${setting('anchor_m')} m` : 'Anchor alarm off');
+    snack(state.anchor ? `Anchor alarm set: ${C.Units.short(setting('anchor_m'))}` : 'Anchor alarm off');
   }
 
   // ---- Trips: recording the track ---------------------------------------------------------------------------------------------------------

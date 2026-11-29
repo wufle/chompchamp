@@ -6,7 +6,7 @@
   const visibleMarks = () => { const shown = new Set(state.groups.filter((g) => g.visible).map((g) => g.name)); return state.marks.filter((m) => shown.has(m.group)); };
   /** Nearest first with a GPS fix, otherwise newest first. */
   const sortedMarks = (list) => { const b = lastPos(); return [...list].sort(b ? (x, y) => C.distanceNm(b, x) - C.distanceNm(b, y) : (x, y) => y.time - x.time); };
-  const depthText = (d) => (/^[\d>]/.test(d) ? `${d} m` : d);
+  const depthText = (d) => C.Units.depthBandText(d);
   const markLabel = (m) => { const b = lastPos(); return m.name + (b ? ` · ${C.fmtNm(C.distanceNm(b, m))}` : '') + (m.depth ? ` · ${depthText(m.depth)}` : ''); };
   const dotLabel = (g, suffix = '') => el('span', {}, el('span', { style: `color:${g.color}` }, '●'), `  ${groupLabel(g)}${suffix}`);
   function marksChanged() { C.tidyGroups(state.groups, state.marks); save(); drawData(); refreshMarks(); }

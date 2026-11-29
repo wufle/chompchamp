@@ -2848,7 +2848,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun depthNow(r: ChartReader.Result, p: LatLon): String {
         val d = r.depth
         if (r.land) return "land"
-        if (d == null || d.second >= 2000) return depthOf(r)
+        if (d == null || d.second >= 2000) return Units.depthBand(depthOf(r))
         val h = tideNow(p)?.first ?: return "--"
         // Fathoms and feet as depthBand gives them; metres to one place, as the tide moves it by less than one.
         val lo = maxOf(0.0, d.first + h); val hi = maxOf(0.0, d.second + h)
@@ -3121,7 +3121,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 lookingUp = false
                 if (isDestroyed) return@runOnUiThread
                 val here = LatLng(pos.lat, pos.lon)
-                if (started) fields.set(DataField.DEPTH, r?.let { depthOf(it) } ?: renderedDepthAt(here))
+                // Kept in metres (marks and catches save it so); shown in the depth unit.
+                if (started) fields.set(DataField.DEPTH, Units.depthBand(r?.let { depthOf(it) } ?: renderedDepthAt(here)))
                 if (started) fields.set(DataField.DEPTH_NOW, r?.let { depthNow(it, pos) } ?: "--")
                 setZone(if (r != null) zoneIn(r) else renderedZone(here))
                 updateBanner()

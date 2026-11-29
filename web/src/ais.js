@@ -96,10 +96,10 @@
 
   function showVessel(v) {
     const b = lastPos(), min = Math.floor((Date.now() - v.seen) / 60000);
-    const size = v.length > 0 ? `${v.length} m${v.beam > 0 ? ` × ${v.beam} m` : ''}` : null;
+    const size = v.length > 0 ? `${C.Units.short(v.length)}${v.beam > 0 ? ` × ${C.Units.short(v.beam)}` : ''}` : null;
     const lines = [[C.vesselType(v.type), size, C.vesselStatus(v.navStatus)].filter(Boolean).join(' · '),
       `Last heard ${min < 1 ? 'less than a minute ago' : `${min} min ago`}`,
-      v.sog !== null ? `${v.sog.toFixed(1)} kn${v.cog !== null && C.vesselMoving(v) ? ` → ${C.fmtBearing(v.cog)}` : ''}` : null,
+      v.sog !== null ? `${C.Units.speedText(v.sog)}${v.cog !== null && C.vesselMoving(v) ? ` → ${C.fmtBearing(v.cog)}` : ''}` : null,
       b ? C.fromBoat(b, v) : null, v.destination ? `Destination: ${v.destination}` : null,
       [`MMSI ${v.mmsi}`, v.callsign || null, v.flag || null].filter(Boolean).join(' · '), C.fmtPos(v)].filter(Boolean);
     const link = (text, href) => el('a.link', { href, target: '_blank', rel: 'noopener noreferrer' }, text);

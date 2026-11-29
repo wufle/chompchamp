@@ -9,10 +9,12 @@
   /** The chart's depth band with the tide added: about how much water there is now. */
   function depthNow(p, r) {
     if (r.land) return 'land';
-    if (!r.depth || r.depth[1] >= 2000) return depthOf(r);
+    if (!r.depth || r.depth[1] >= 2000) return C.Units.depthBand(depthOf(r));
     const t = tideNow(p);
     if (!t) return '--';
-    return `${Math.max(0, r.depth[0] + t.h).toFixed(1)}–${Math.max(0, r.depth[1] + t.h).toFixed(1)}`;
+    // Fathoms and feet as depthBand gives them; metres to one place, as the tide moves it by less than one.
+    const lo = Math.max(0, r.depth[0] + t.h), hi = Math.max(0, r.depth[1] + t.h);
+    return C.Units.depth.unit === 'm' ? `${lo.toFixed(1)}–${hi.toFixed(1)}` : `${C.Units.depthOf(lo)}–${C.Units.depthOf(hi)}`;
   }
 
   // ---- The forecast for the area on screen, kept in this browser for when there's no signal ------------------------------------
@@ -249,7 +251,7 @@
       if (!vl) continue;
       arrow(c, pt.x, pt.y, (ahead.x - pt.x) / vl, (ahead.y - pt.y) / vl, len);
       c.fillStyle = '#ffffff'; c.shadowColor = '#101C2B'; c.shadowBlur = 3;
-      c.fillText(mh.toFixed(1), pt.x, pt.y + len * 0.5 + 12);
+      c.fillText(C.Units.heightOf(mh), pt.x, pt.y + len * 0.5 + 12);
       c.shadowBlur = 0;
     }
   }
@@ -371,7 +373,7 @@
       const x = (t) => left + ((right - left) * (t - from)) / (to - from), y = (h) => top + (bottom - top) * (0.5 - h / (2 * span));
       c.font = '10px system-ui, sans-serif'; c.fillStyle = '#9FB3C8'; c.strokeStyle = '#9FB3C83c';
       c.beginPath(); c.moveTo(left, y(0)); c.lineTo(right, y(0)); c.stroke();
-      c.fillText('MSL', 2, y(0) + 3); c.fillText(`+${span.toFixed(1)}`, 2, top + 4); c.fillText(`-${span.toFixed(1)}`, 2, bottom);
+      c.fillText('MSL', 2, y(0) + 3); const hs = (span * C.Units.height.per).toFixed(1); c.fillText(`+${hs}`, 2, top + 4); c.fillText(`-${hs}`, 2, bottom);
       const d = new Date(from); d.setMinutes(0, 0, 0);
       for (; d.getTime() < to; d.setHours(d.getHours() + 1)) {
         const hr = d.getHours();
@@ -397,6 +399,8 @@
     const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16)));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2 ? 'var(--surface)' : '#fff';
   };
+  /** A round step near [v] (1, 2 or 5 times a power of ten) for a chart's grid in another unit. */
+  const niceStep = (v) => { const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 5, 10].reduce((a, b) => (Math.abs(b * p - v) < Math.abs(a * p - v) ? b : a)) * p; };
   const legend = (colours, labels, unit) => el('div.legend', {}, colours.map((col, i) => el('span', { style: `background:${col};color:${inkOn(col)}` }, labels[i])), el('em', {}, unit));
 
   // ---- The Wind, waves & tide panel ---------------------------------------------------------------------------------------------------
@@ -456,16 +460,17 @@
         if (hoursAhead > 0) {
           const hrs = Array.from({ length: hoursAhead + 1 }, (_, i) => now + i * 3600000);
           const sel = () => windTime ?? now, onPick = (t) => pickTime(t <= now ? null : t, false);
-          const windPts = hrs.map((t) => { const w = C.windAt(f, hereP.lat, hereP.lon, t); return { t, main: w ? w.kn : null, second: w ? w.gust : null, dir: w ? w.from : null }; });
+          const wk = C.Units.wind.per, hk = C.Units.height.per;
+          const windPts = hrs.map((t) => { const w = C.windAt(f, hereP.lat, hereP.lon, t); return { t, main: w ? w.kn * wk : null, second: w && w.gust !== null ? w.gust * wk : null, dir: w ? w.from : null }; });
           if (windPts.some((p) => p.main !== null)) {
-            rows.note('Wind (kn): colour is the mean speed, the dashed line gusts, arrows the way it blows. Tap or drag to pick a time.');
-            const ch = forecastChart(windPts, { stops: WIND_STOPS, colours: WIND_COLOURS, unit: 'kn', minTop: 20, step: 10, decimals: 0 }, sel, onPick, 170);
+            rows.note(`Wind (${C.Units.wind.unit}): colour is the mean speed, the dashed line gusts, arrows the way it blows. Tap or drag to pick a time.`);
+            const ch = forecastChart(windPts, { stops: WIND_STOPS.map((s) => s * wk), colours: WIND_COLOURS, unit: C.Units.wind.unit, minTop: 20 * wk, step: niceStep(10 * wk), decimals: 0 }, sel, onPick, 170);
             charts.push(ch); rows.view(ch);
           } else rows.note("The wind forecast doesn't reach here: download it for this area.");
-          const wavePts = hrs.map((t) => { const w = C.wavesAt(f, hereP.lat, hereP.lon, t); return { t, main: w ? w.wave : null, second: w ? w.swell : null, dir: w ? w.swellFrom : null }; });
+          const wavePts = hrs.map((t) => { const w = C.wavesAt(f, hereP.lat, hereP.lon, t); return { t, main: w && w.wave !== null ? w.wave * hk : null, second: w && w.swell !== null ? w.swell * hk : null, dir: w ? w.swellFrom : null }; });
           if (wavePts.some((p) => p.main !== null)) {
-            rows.note('Sea & swell (m): colour is the combined height, the dashed line the swell, arrows the way the swell runs.');
-            const ch = forecastChart(wavePts, { stops: WAVE_STOPS, colours: WAVE_COLOURS, unit: 'm', minTop: 2, step: 1, decimals: 1 }, sel, onPick, 150);
+            rows.note(`Sea & swell (${C.Units.height.unit}): colour is the combined height, the dashed line the swell, arrows the way the swell runs.`);
+            const ch = forecastChart(wavePts, { stops: WAVE_STOPS.map((s) => s * hk), colours: WAVE_COLOURS, unit: C.Units.height.unit, minTop: 2 * hk, step: niceStep(hk), decimals: 1 }, sel, onPick, 150);
             charts.push(ch); rows.view(ch);
           } else if (f.waves) rows.note('No sea & swell forecast here (land, or too close to the coast for the model).');
         }
@@ -476,20 +481,22 @@
       }
       if (wind.error) rows.note(wind.error);
       rows.button(wind.busy ? 'Downloading…' : 'Download for this area now', () => { panelBusy = true; fetchWindForView(true); panelBusy = false; showWindTidePanel(); });
-      rows.view(legend(WIND_COLOURS, ['0', '5', '10', '15', '20', '25', '30', '40+'], ' kn'));
-      rows.view(legend(WAVE_COLOURS, ['0', '0.5', '1', '1.5', '2', '3', '4', '6+'], ' m'));
-      rows.note('Waves: colour is the combined height of sea and swell; arrows show which way the swell runs, with its height in metres. MFWAM 8 km model, ' +
+      const last = (i, a) => (i === a.length - 1 ? '+' : '');
+      rows.view(legend(WIND_COLOURS, WIND_STOPS.map((s, i, a) => C.Units.windOf(s) + last(i, a)), ` ${C.Units.wind.unit}`));
+      // In feet, whole numbers: 0, 2, 3, 5, 7, 10, 13, 20+.
+      rows.view(legend(WAVE_COLOURS, WAVE_STOPS.map((s, i, a) => (C.Units.height.unit === 'm' ? String(s) : String(Math.round(s * C.Units.height.per))) + last(i, a)), ` ${C.Units.height.unit}`));
+      rows.note('Waves: colour is the combined height of sea and swell; arrows show which way the swell runs, with its height. MFWAM 8 km model, ' +
         "generated using E.U. Copernicus Marine Service Information, via Open-Meteo.com. Close to the coast and inside reefs it's only a guide: the model's cells are 8 km.");
 
       rows.section('Tide');
       const t = tideNow(hereP, now);
       if (!t) rows.note('No tide prediction here: it covers the WA coast, within about 60 km of a model cell.');
       else {
-        const km = C.distanceNm(hereP, t.st) * 1.852;
-        rows.text(`Now ${t.h >= 0 ? '+' : ''}${t.h.toFixed(2)} m, ${t.rising ? 'rising' : 'falling'} · near ${t.st.near}${km >= 1 ? ` (model point ${km.toFixed(0)} km away)` : ''}`);
+        const apart = C.distanceNm(hereP, t.st);
+        rows.text(`Now ${C.Units.tide(t.h)} ${C.Units.height.unit}, ${t.rising ? 'rising' : 'falling'} · near ${t.st.near}${apart * 1.852 >= 1 ? ` (model point ${C.fmtNm(apart)} away)` : ''}`);
         rows.view(tideChart(t.st, now - 6 * 3600000, now + 42 * 3600000, now));
         rows.view(el('div.turns', {}, tides.turns(t.st, now, now + 48 * 3600000).map((x) => el('div', {}, el('span', {}, x.high ? 'High' : 'Low'),
-          el('span', {}, new Date(x.time).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })), el('span', {}, `${x.metres >= 0 ? '+' : ''}${x.metres.toFixed(2)} m`)))));
+          el('span', {}, new Date(x.time).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })), el('span', {}, `${C.Units.tide(x.metres)} ${C.Units.height.unit}`)))));
         rows.note("Heights are above mean sea level, the same level as the chart's depths, so the water is about chart depth + tide. A global model (EOT20, CC BY 4.0) " +
           'worked out in this browser: roughly ±0.1–0.2 m and a few minutes on the open coast. Not right inside rivers and estuaries (Swan, Peel–Harvey), and weather ' +
           '(wind, pressure) can move the sea by more than the tide here.');

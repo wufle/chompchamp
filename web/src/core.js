@@ -30,8 +30,73 @@ const Core = (() => {
     return Math.hypot(ax + t * dx, ay + t * dy);
   }
 
+  // ---- Units (mirrors Units.kt): picked under Settings → Units; values stay in kn, nm and m -------------------
+  /** [key] is what the setting stores (u_*): never renumber. [per] is how many of the unit to one kn, nm or m. */
+  const UNIT_CHOICES = {
+    speed: [{ key: 0, unit: 'kn', per: 1, label: 'Knots (kn)' }, { key: 1, unit: 'km/h', per: 1.852, label: 'Kilometres an hour (km/h)' },
+      { key: 2, unit: 'mph', per: 1.150779, label: 'Miles an hour (mph)' }, { key: 3, unit: 'm/s', per: 0.514444, label: 'Metres a second (m/s)' }],
+    distance: [{ key: 0, unit: 'nm', per: 1, label: 'Nautical miles (nm)' }, { key: 1, unit: 'km', per: 1.852, label: 'Kilometres (km)' },
+      { key: 2, unit: 'mi', per: 1.150779, label: 'Miles (mi)' }],
+    depth: [{ key: 0, unit: 'm', per: 1, label: 'Metres (m)' }, { key: 1, unit: 'ft', per: 3.28084, label: 'Feet (ft)' },
+      { key: 2, unit: 'fm', per: 0.546807, label: 'Fathoms (fm)' }],
+    height: [{ key: 0, unit: 'm', per: 1, label: 'Metres (m)' }, { key: 1, unit: 'ft', per: 3.28084, label: 'Feet (ft)' }],
+  };
+  const Units = {
+    speed: UNIT_CHOICES.speed[0], wind: UNIT_CHOICES.speed[0], distance: UNIT_CHOICES.distance[0],
+    depth: UNIT_CHOICES.depth[0], height: UNIT_CHOICES.height[0],
+    /** Set them from the settings' keys (u_speed, u_wind, u_dist, u_depth, u_height). */
+    set(s) {
+      const of = (list, k) => list.find((x) => x.key === k) || list[0];
+      Units.speed = of(UNIT_CHOICES.speed, s.u_speed); Units.wind = of(UNIT_CHOICES.speed, s.u_wind);
+      Units.distance = of(UNIT_CHOICES.distance, s.u_dist); Units.depth = of(UNIT_CHOICES.depth, s.u_depth);
+      Units.height = of(UNIT_CHOICES.height, s.u_height);
+    },
+  };
+  /** Like Java's %.nf: rounds half away from zero (toFixed doesn't always). */
+  const fix = (v, n) => { const k = 10 ** n; return (Math.sign(v) * Math.round(Math.abs(v) * k + 1e-9) / k).toFixed(n); };
+  const trimZeros = (s) => (s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s);
+  const uSpeed = (kn) => fix(kn * Units.speed.per, 1);
+  const uSpeedText = (kn) => `${uSpeed(kn)} ${Units.speed.unit}`;
+  const uSpeedWhole = (kn) => `${Math.round(kn * Units.speed.per)} ${Units.speed.unit}`;
+  const uWind = (kn) => String(Math.round(kn * Units.wind.per));
+  const uWindText = (kn) => `${uWind(kn)} ${Units.wind.unit}`;
+  const uShortValue = (m) => String(Math.round(m * Units.height.per));
+  const uShort = (m) => `${uShortValue(m)} ${Units.height.unit}`;
+  const isShortNm = (nm) => Math.abs(nm) * Units.distance.per < 0.1;
+  /** For data fields labelled with the distance unit: no unit unless it's a short length (Units.dist). */
+  function uDist(nm) {
+    if (isShortNm(nm)) return uShort(nm * M_PER_NM);
+    const v = nm * Units.distance.per;
+    return fix(v, Math.abs(v) < 10 ? 2 : 1);
+  }
+  const uDistText = (nm) => uDist(nm) + (isShortNm(nm) ? '' : ` ${Units.distance.unit}`);
+  function uDistChoice(nm) {
+    if (isShortNm(nm)) return uShort(nm * M_PER_NM);
+    const v = nm * Units.distance.per;
+    return `${trimZeros(fix(v, v < 1 ? 2 : 1))} ${Units.distance.unit}`;
+  }
+  function uDepth(m) {
+    const v = m * Units.depth.per;
+    return Units.depth.unit === 'fm' && Math.abs(v) < 10 ? trimZeros(fix(v, 1)) : String(Math.round(v));
+  }
+  const uDepthText = (m) => `${uDepth(m)} ${Units.depth.unit}`;
+  /** A depth band in metres ("20–25", ">2000") in the depth unit, no unit; words as they are. */
+  function uDepthBand(d) {
+    const m = /^(>?)(\d+(?:\.\d+)?)(?:–(\d+(?:\.\d+)?))?$/.exec(String(d).trim());
+    if (!m) return d;
+    return m[1] + uDepth(+m[2]) + (m[3] !== undefined ? `–${uDepth(+m[3])}` : '');
+  }
+  const uDepthBandText = (d) => { const b = uDepthBand(d); return /^[\d>]/.test(b) ? `${b} ${Units.depth.unit}` : b; };
+  const uHeight = (m) => fix(m * Units.height.per, 1);
+  const uHeightText = (m) => `${uHeight(m)} ${Units.height.unit}`;
+  const uTide = (m) => { const v = m * Units.height.per; return (v >= 0 ? '+' : '-') + fix(Math.abs(v), Units.height.unit === 'm' ? 2 : 1); };
+  Object.assign(Units, { speedOf: uSpeed, speedText: uSpeedText, speedWhole: uSpeedWhole, windOf: uWind, windText: uWindText,
+    dist: uDist, distText: uDistText, distChoice: uDistChoice, short: uShort, shortValue: uShortValue, depthOf: uDepth,
+    depthText: uDepthText, depthBand: uDepthBand, depthBandText: uDepthBandText, heightOf: uHeight, heightText: uHeightText, tide: uTide });
+
   // ---- Formatting --------------------------------------------------------------------
-  const fmtNm = (nm) => nm < 0.1 ? `${Math.round(nm * M_PER_NM)} m` : `${nm.toFixed(nm < 10 ? 2 : 1)} nm`;
+  /** With its unit: "104 m", "1.25 nm" (Geo.fmtDist). */
+  const fmtNm = (nm) => uDistText(nm);
   const fmtBearing = (d) => `${String(Math.round((d + 360) % 360) % 360).padStart(3, '0')}°`;
   function fmtDuration(h) {
     if (!isFinite(h) || h < 0 || h > 99) return '--';
@@ -259,7 +324,7 @@ const Core = (() => {
       `  <metadata><time>${iso(Date.now())}</time></metadata>`];
     for (const m of s.marks) {
       out.push(`  <wpt lat="${m.lat}" lon="${m.lon}"><time>${iso(m.time)}</time><name>${esc(m.name)}</name>` +
-        (m.depth ? `<desc>Depth (est.) ${esc(m.depth)} m</desc>` : '') + '<sym>Fishing Area</sym>' + (m.group ? `<type>${esc(m.group)}</type>` : '') + '</wpt>');
+        (m.depth ? `<desc>Depth (est.) ${esc(uDepthBandText(m.depth))}</desc>` : '') + '<sym>Fishing Area</sym>' + (m.group ? `<type>${esc(m.group)}</type>` : '') + '</wpt>');
     }
     const routes = [...s.routes];
     if (s.plan.waypoints.length && !routes.some((r) => r.id === s.plan.id)) {
@@ -546,7 +611,7 @@ const Core = (() => {
         ? 'Rough: a 30 m grid compiled from charts and surveys. Reefs and banks smaller than about 100 m can be missing'
         : 'Rough: a 250 m grid compiled from charts and surveys. Reefs and banks smaller than about 500 m can be missing, and it can be several metres out near the coast',
     }[acc] || 'None: no survey here, so the depth is unknown';
-    const dist = near === null ? null : near <= 100 ? 'within 100 m' : near >= 5000 ? 'more than 2 km away' : `up to ${near} m away`;
+    const dist = near === null ? null : near <= 100 ? `within ${uShort(100)}` : near >= 5000 ? `more than ${uDistText(2000 / M_PER_NM)} away` : `up to ${uShort(near)} away`;
     return [`Source: ${src.src || 'unknown'}`, `Accuracy: ${how}.`, dist ? `Nearest measured depth: ${dist}.` : null].filter(Boolean);
   }
 
@@ -554,7 +619,7 @@ const Core = (() => {
     if (!r || !r.known) return '--';
     if (r.land) return 'land';
     if (!r.depth) return '--';
-    return r.depth[1] >= 2000 ? `>${r.depth[0]} m` : `${r.depth[0]}–${r.depth[1]} m`;
+    return uDepthBandText(r.depth[1] >= 2000 ? `>${r.depth[0]}` : `${r.depth[0]}–${r.depth[1]}`);
   }
 
   const HAZARD_KINDS = ['rock', 'wreck', 'obstruction', 'danger'];
@@ -587,7 +652,7 @@ const Core = (() => {
       }
       if (land) issues.push({ level: 'stop', text: `${label} crosses land`, at: land });
       if (shallow && shallow.min < safetyM) {
-        issues.push({ level: 'warn', text: `${label}: depth may be under ${safetyM} m (shallowest band starts at ${shallow.min} m)`, at: shallow.p });
+        issues.push({ level: 'warn', text: `${label}: depth may be under ${uDepthText(safetyM)} (shallowest band starts at ${uDepthText(shallow.min)})`, at: shallow.p });
       }
       if (unknown) issues.push({ level: 'warn', text: `${label}: no depth data for part of this leg`, at: unknown });
       for (const h of hazards) {
@@ -596,7 +661,7 @@ const Core = (() => {
         const m = segDistM(p, a, b);
         if (m <= HAZARD_NEAR_M) {
           const what = { rock: 'rock', wreck: 'wreck', obstruction: 'obstruction', danger: 'isolated danger mark' }[h.properties.kind];
-          issues.push({ level: 'warn', text: `${label}: passes ${Math.round(m)} m from a ${what}${h.properties.name ? ` (${h.properties.name})` : ''}`, at: p });
+          issues.push({ level: 'warn', text: `${label}: passes ${uShort(m)} from a ${what}${h.properties.name ? ` (${h.properties.name})` : ''}`, at: p });
         }
       }
       for (const [name, p] of zones) issues.push({ level: 'info', text: `${label} passes through no-fishing zone: ${name} (transit OK, no fishing)`, at: p });
@@ -912,11 +977,11 @@ const Core = (() => {
     if (t < first - 1800000 || t > last + 1800000) return null;
     return f.hours[Math.max(0, Math.min(f.hours.length - 1, Math.round((t - first) / 3600000)))];
   }
-  const windText = (h) => (h && h.kn !== null ? `${Math.round(h.kn)} kn${h.gust !== null && h.gust >= h.kn ? ` gusting ${Math.round(h.gust)}` : ''}${h.from !== null ? ` from ${compass(h.from)}` : ''}` : '');
+  const windText = (h) => (h && h.kn !== null ? `${uWindText(h.kn)}${h.gust !== null && h.gust >= h.kn ? ` gusting ${uWind(h.gust)}` : ''}${h.from !== null ? ` from ${compass(h.from)}` : ''}` : '');
   function wavesText(h) {
     if (!h || h.wave === null) return '';
-    const part = (m, s, from) => (m === null ? null : `${m.toFixed(1)} m${s !== null ? ` ${Math.round(s)} s` : ''}${from !== null ? ` from ${compass(from)}` : ''}`);
-    return [part(h.swell, h.swellS, h.swellFrom) && `Swell ${part(h.swell, h.swellS, h.swellFrom)}`, part(h.sea, h.seaS, h.seaFrom) && `Sea ${part(h.sea, h.seaS, h.seaFrom)}`, `Combined ${h.wave.toFixed(1)} m`].filter(Boolean).join(' · ');
+    const part = (m, s, from) => (m === null ? null : `${uHeightText(m)}${s !== null ? ` ${Math.round(s)} s` : ''}${from !== null ? ` from ${compass(from)}` : ''}`);
+    return [part(h.swell, h.swellS, h.swellFrom) && `Swell ${part(h.swell, h.swellS, h.swellFrom)}`, part(h.sea, h.seaS, h.seaFrom) && `Sea ${part(h.sea, h.seaS, h.seaFrom)}`, `Combined ${uHeightText(h.wave)}`].filter(Boolean).join(' · ');
   }
 
   // ---- More of Geo.kt ------------------------------------------------------------------------------------
@@ -933,7 +998,7 @@ const Core = (() => {
     return { lat: deg(lat2), lon: ((deg(lon2) + 540) % 360) - 180 };
   }
   /** For data fields labelled "nm": no unit unless it's metres (Geo.fmtNm). fmtNm above is Geo.fmtDist. */
-  const fieldNm = (nm) => (nm < 0.1 ? `${Math.round(nm * M_PER_NM)} m` : nm.toFixed(nm < 10 ? 2 : 1));
+  const fieldNm = (nm) => uDist(nm);
   const fmtXte = (nm) => `${fieldNm(Math.abs(nm))} ${nm >= 0 ? 'R' : 'L'}`;
   const p2 = (n) => String(n).padStart(2, '0');
   const fmtClock = (t) => { const d = new Date(t); return `${p2(d.getHours())}:${p2(d.getMinutes())}`; };
@@ -955,7 +1020,7 @@ const Core = (() => {
     attachToBoat(boat) { const e = this.end(boat); this.start = boat; this.fromBoat = true; this.moveEnd(e, boat); }
     label() { return `${fmtBearing(this.bearing)} ${fmtNm(this.rangeNm)}`; }
     summary(sogKn) {
-      const time = sogKn >= 1 && this.fromBoat ? ` · ${fmtDuration(this.rangeNm / sogKn)} at ${sogKn.toFixed(1)} kn` : '';
+      const time = sogKn >= 1 && this.fromBoat ? ` · ${fmtDuration(this.rangeNm / sogKn)} at ${uSpeedText(sogKn)}` : '';
       return `${fmtBearing(this.bearing)}T · ${fmtNm(this.rangeNm)}${time}\n` +
         (this.fromBoat ? 'From the boat · drag the ends' : `Back ${fmtBearing(this.bearing + 180)}T · drag the ends`);
     }
@@ -1284,19 +1349,20 @@ const Core = (() => {
     for (let i = 0; i < m; i++) { u[i] = f.u[h0 * m + i] + (f.u[h1 * m + i] - f.u[h0 * m + i]) * k; v[i] = f.v[h0 * m + i] + (f.v[h1 * m + i] - f.v[h0 * m + i]) * k; }
     return { u, v };
   }
-  const windShort = (h) => `${Math.round(h.kn)}${h.gust !== null ? ` G${Math.round(h.gust)}` : ''} ${compass(h.from)}`;
-  const wavesShort = (h) => `${(h.sea ?? 0).toFixed(1)} / ${(h.swell ?? 0).toFixed(1)}`;
+  const windShort = (h) => `${uWind(h.kn)}${h.gust !== null ? ` G${uWind(h.gust)}` : ''} ${compass(h.from)}`;
+  const wavesShort = (h) => `${uHeight(h.sea ?? 0)} / ${uHeight(h.swell ?? 0)}`;
 
   // ---- ScaleBarView: a round distance that fits [maxPx] ------------------------------------------------------
-  const SCALE_NM = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000], SCALE_M = [1, 2, 5, 10, 20, 50, 100];
+  // A round number of the distance unit, or of metres or feet below a tenth of it.
+  const SCALE_LONG = [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000], SCALE_SHORT = [1, 2, 5, 10, 20, 50, 100, 200, 500];
   function scaleBar(metresPerPx, maxPx) {
-    const room = maxPx * metresPerPx;
-    if (room >= SCALE_NM[0] * M_PER_NM) {
-      const nm = [...SCALE_NM].reverse().find((x) => x * M_PER_NM <= room);
-      return { px: (nm * M_PER_NM) / metresPerPx, label: `${nm < 1 ? nm : Math.round(nm)} nm` };
+    const room = maxPx * metresPerPx, longM = M_PER_NM / Units.distance.per, shortM = 1 / Units.height.per;
+    if (room >= SCALE_LONG[0] * longM) {
+      const n = [...SCALE_LONG].reverse().find((x) => x * longM <= room);
+      return { px: (n * longM) / metresPerPx, label: `${n < 1 ? n : Math.round(n)} ${Units.distance.unit}` };
     }
-    const m = [...SCALE_M].reverse().find((x) => x <= room) || SCALE_M[0];
-    return { px: m / metresPerPx, label: `${m} m` };
+    const n = [...SCALE_SHORT].reverse().find((x) => x * shortM <= room) || SCALE_SHORT[0];
+    return { px: (n * shortM) / metresPerPx, label: `${n} ${Units.height.unit}` };
   }
 
 
@@ -1350,7 +1416,7 @@ const Core = (() => {
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,
-    alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
+    Units, UNIT_CHOICES, alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
     tripOf, cleanTrip, tripAvg, tripDuration, encodeTrip, decodeTrip, catchesIn, archiveTrack, tripGpx, speedCsv, dayLabel, TRACK_MAX, GAP_MS,
     windGrid, windFits, parseWindGrid, windEnd, windCovers, windAt, wavesAt, waveFrame, windFrame, windShort, wavesShort, WAVE_KEYS, scaleBar,
     parseVessels, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };

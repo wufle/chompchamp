@@ -2,14 +2,17 @@
   const MODES = [['chart', 'Chart'], ['route', 'Route'], ['nav', 'Navigate'], ['fish', 'Fish']];
   const modeLabel = (m) => (MODES.find((x) => x[0] === m) || MODES[0])[1];
   const FIELDS = [
-    ['sog', 'SOG  kn', ['chart', 'nav']], ['sog_kmh', 'SOG  km/h', []], ['cog', 'COG  °T', ['chart']], ['pos', 'POSITION', []],
-    ['depth', 'DEPTH  m (est.)', ['chart', 'fish']], ['wpt', 'WAYPOINT', ['nav']], ['brg', 'BRG  °T', ['nav']], ['dtw', 'DTW  nm', ['nav']],
-    ['xte', 'XTE  nm', ['nav']], ['vmg', 'VMG  kn', []], ['ttg', 'TTG', []], ['eta_wpt', 'ETA WPT', []], ['eta_dest', 'ETA DEST', ['nav']],
-    ['remain', 'REMAIN  nm', []], ['drift', 'DRIFT  kn', ['fish']], ['drift_dir', 'DRIFT  °T', ['fish']], ['mark', 'NEAREST MARK', ['fish']],
-    ['anchor', 'ANCHOR  m', []], ['trip', 'TRIP  nm', []], ['trip_time', 'TRIP TIME', []], ['trip_avg', 'TRIP AVG  kn', []],
-    ['trip_max', 'TRIP MAX  kn', []], ['time', 'TIME', []], ['wind', 'WIND  kn (forecast)', []], ['tide', 'TIDE  m (est.)', []],
-    ['waves', 'SEA / SWELL  m', []], ['depth_now', 'DEPTH NOW  m (est.)', []],
+    ['sog', 'SOG  {s}', ['chart', 'nav']], ['sog_kmh', 'SOG  km/h', []], ['cog', 'COG  °T', ['chart']], ['pos', 'POSITION', []],
+    ['depth', 'DEPTH  {z} (est.)', ['chart', 'fish']], ['wpt', 'WAYPOINT', ['nav']], ['brg', 'BRG  °T', ['nav']], ['dtw', 'DTW  {d}', ['nav']],
+    ['xte', 'XTE  {d}', ['nav']], ['vmg', 'VMG  {s}', []], ['ttg', 'TTG', []], ['eta_wpt', 'ETA WPT', []], ['eta_dest', 'ETA DEST', ['nav']],
+    ['remain', 'REMAIN  {d}', []], ['drift', 'DRIFT  {s}', ['fish']], ['drift_dir', 'DRIFT  °T', ['fish']], ['mark', 'NEAREST MARK', ['fish']],
+    ['anchor', 'ANCHOR  {h}', []], ['trip', 'TRIP  {d}', []], ['trip_time', 'TRIP TIME', []], ['trip_avg', 'TRIP AVG  {s}', []],
+    ['trip_max', 'TRIP MAX  {s}', []], ['time', 'TIME', []], ['wind', 'WIND  {w} (forecast)', []], ['tide', 'TIDE  {h} (est.)', []],
+    ['waves', 'SEA / SWELL  {h}', []], ['depth_now', 'DEPTH NOW  {z} (est.)', []],
   ];
+  /** A field's label with the units picked in Settings: "SOG  kn" (DataField.label). */
+  const fieldLabel = (f) => { const U = C.Units; return f[1].replace('{s}', U.speed.unit).replace('{w}', U.wind.unit).replace('{d}', U.distance.unit)
+    .replace('{z}', U.depth.unit).replace('{h}', U.height.unit); };
   const placeholder = (k) => (['sog', 'sog_kmh', 'vmg', 'drift', 'trip_avg', 'trip_max'].includes(k) ? '--.-' : ['cog', 'brg', 'drift_dir'].includes(k) ? '---°' : k === 'pos' ? 'No GPS fix' : '--');
   const GROUPINGS = [[0, 'Separate', 'Separate cards (drag each one)', 0], [1, 'Column', 'One group: single column', 1],
     [2, 'Grid × 2', 'One group: grid, 2 across', 2], [3, 'Grid × 3', 'One group: grid, 3 across', 3], [99, 'Row', 'One group: single row', 99]];
@@ -26,6 +29,8 @@
     size(k) { return (this.cfg().size || {})[k] || 1; },
     setSize(k, v) { const c = this.cfg(); c.size = { ...(c.size || {}), [k]: v }; save(); this.style(); },
     resetLayout() { const c = this.cfg(); delete c.pos; delete c.gpos; delete c.size; save(); this.style(); },
+    /** After the units change: the labels carry them. */
+    relabel() { for (const f of FIELDS) { const c = this.cards.get(f[0]); if (c) c.label.textContent = fieldLabel(f); } },
     set(k, text) { const c = this.cards.get(k); if (c && c.value.textContent !== text) c.value.textContent = text; },
 
     /** Visible cards go loose on the map, or into one group, in list order. */
@@ -33,10 +38,11 @@
       const box = $('fields');
       box.replaceChildren();
       const vis = FIELDS.filter(([k]) => this.isVisible(k));
-      for (const [k, label] of FIELDS) {
+      for (const f of FIELDS) {
+        const k = f[0];
         if (!this.cards.has(k)) {
-          const value = el('span.fv', {}, placeholder(k));
-          this.cards.set(k, { root: el('div.fcard', { dataset: { k } }, el('span.fl', {}, label), value), value });
+          const value = el('span.fv', {}, placeholder(k)), label = el('span.fl', {}, fieldLabel(f));
+          this.cards.set(k, { root: el('div.fcard', { dataset: { k } }, label, value), value, label });
         }
       }
       if (this.grouped) {
@@ -136,7 +142,7 @@
   async function fieldOptions(k) {
     const sizes = [[0.75, 'Small'], [1, 'Normal'], [1.35, 'Large'], [1.75, 'Extra large']];
     const cur = Math.max(0, sizes.findIndex((s) => s[0] === fields.size(k)));
-    const label = FIELDS.find((f) => f[0] === k)[1].replace('  ', ' ');
+    const label = fieldLabel(FIELDS.find((f) => f[0] === k)).replace('  ', ' ');
     const a = await dialog(label, (close) => [el('div.items', {}, sizes.map(([v, l], i) => el('button.item.radio', { type: 'button', ariaPressed: String(i === cur), onclick: () => close(v) }, el('span.rb', {}), el('span', {}, l))))],
       [['Hide field', 'hide', 'neutral'], ['OK', null, 'primary']]);
     if (a === 'hide') fields.setVisible(k, false);
