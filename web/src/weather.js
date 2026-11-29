@@ -273,13 +273,27 @@
       const yMax = Math.max(minTop, Math.ceil((peak * 1.1) / step) * step);
       const y = (v) => bottom - ((bottom - top) * v) / yMax;
       c.font = '10px system-ui, sans-serif';
+      // Days shaded in turn. A week has a name in the middle of each day; a shorter span is labelled every 3, 6 or 12
+      // hours instead (at least 40 px apart, as the tide chart is), with the day's name at midnight.
+      const perHour = (right - left) / ((to - from) / 3600000), hourStep = [3, 6, 12].find((n) => n * perHour >= 40) ?? null;
       const d = new Date(from); d.setHours(0, 0, 0, 0);
       let odd = false;
       while (d.getTime() < to) {
         const a = Math.max(d.getTime(), from); d.setDate(d.getDate() + 1); const b = Math.min(d.getTime(), to);
         if (odd) { c.fillStyle = '#ffffff10'; c.fillRect(x(a), 0, x(b) - x(a), bottom); }
-        if (x(b) - x(a) > 26) { c.fillStyle = '#E6EEF6'; c.textAlign = 'center'; c.fillText(new Date(a).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }), (x(a) + x(b)) / 2, H - 4); }
+        if (hourStep === null && x(b) - x(a) > 26) { c.fillStyle = '#E6EEF6'; c.textAlign = 'center'; c.fillText(new Date(a).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric' }), (x(a) + x(b)) / 2, H - 4); }
         odd = !odd;
+      }
+      if (hourStep !== null) {
+        c.textAlign = 'left';
+        const h = new Date(from); h.setMinutes(0, 0, 0);
+        for (; h.getTime() <= to; h.setHours(h.getHours() + 1)) {
+          const hr = h.getHours();
+          if (h.getTime() < from || hr % hourStep) continue;
+          const px = x(h.getTime()), label = hr === 0 ? h.toLocaleDateString(undefined, { weekday: 'short' }) : `${hr}:00`;
+          c.strokeStyle = '#9FB3C833'; c.beginPath(); c.moveTo(px, top); c.lineTo(px, bottom); c.stroke();
+          c.fillStyle = '#E6EEF6'; if (px + c.measureText(label).width <= W) c.fillText(label, px + 2, H - 4);
+        }
       }
       c.textAlign = 'left';
       for (let g = 0; g <= yMax + 1e-6; g += step) {
@@ -381,6 +395,8 @@
 
   // ---- The Wind, waves & tide panel ---------------------------------------------------------------------------------------------------
   const WIND_PANEL = 'Wind, waves & tide';
+  /** The choices for how many days of forecast the panel shows (state.windDays). */
+  const WIND_DAYS = [1, 3, 7];
   let panelBusy = false;   // a change made on the panel itself redraws in place, not by rebuilding it
   const refreshWindPanel = () => { if (panel.current === WIND_PANEL && !panelBusy) showWindTidePanel(); };
   function showWindTidePanel() {
@@ -397,7 +413,9 @@
       }
       if (!f) rows.note(wind.busy ? 'Getting the forecast…' : 'No forecast yet. With internet, it downloads for the area on screen.');
       else {
-        const hoursAhead = Math.floor((C.windEnd(f) - now) / 3600000);
+        // As far as the forecast goes, or the days chosen to show.
+        const days = WIND_DAYS.includes(state.windDays) ? state.windDays : 7;
+        const hoursAhead = Math.min(Math.floor((C.windEnd(f) - now) / 3600000), days * 24);
         const label = rows.text('');
         const describe = (t) => {
           const at = t ?? now, w = C.windAt(f, hereP.lat, hereP.lon, at), wv = C.wavesAt(f, hereP.lat, hereP.lon, at);
@@ -416,6 +434,12 @@
           panelBusy = true; windChanged(); panelBusy = false;
         };
         if (hoursAhead > 0) {
+          rows.choiceRow('Days shown', WIND_DAYS.map(String), WIND_DAYS.indexOf(days), (i) => {
+            state.windDays = WIND_DAYS[i]; save();
+            // A time picked past the new end goes back to now.
+            if (windTime !== null && windTime > now + state.windDays * 24 * 3600000) { windTime = null; panelBusy = true; windChanged(); panelBusy = false; }
+            showWindTidePanel();
+          }, (c) => (c === '1' ? '1 day' : `${c} days`));
           rows.note('Forecast time: moves the wind, sea and swell on the map and on the charts below.');
           slider = el('input.slider.wide', { type: 'range', min: 0, max: hoursAhead, step: 1, value: Math.max(0, Math.min(hoursAhead, Math.round(((windTime ?? now) - now) / 3600000))), ariaLabel: 'Forecast time' });
           paintSlider(slider);

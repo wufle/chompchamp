@@ -140,6 +140,10 @@
       groupRow: (name, count, color, checked, onChecked, onOpen) => add(el('div.grow-row', {},
         toggle(checked, onChecked, `Show ${name} on the map`),
         el('button.gopen', { type: 'button', onclick: onOpen }, el('span.dot', { style: `background:${color}` }), el('span.lbl', {}, name), el('span.cnt', {}, `${count}  ›`)))),
+      /** Label ....... (1) (3) (7). One of a few choices; the picked one is filled. */
+      choiceRow: (label, choices, selected, onPick, describe = (c) => c) => add(el('div.srow.crow', {}, el('span.lbl', {}, label),
+        ...choices.map((c, i) => el('button.pill.choice', { type: 'button', ariaPressed: String(i === selected), ariaLabel: describe(c),
+          onclick: () => { if (i !== selected) onPick(i); } }, c)))),
       /** [switch?] Label ....... [slider] 80%. Whole percents in steps of 5. */
       sliderRow({ label, pct, from = 0, to = 100, checked = null, onChecked = () => {}, onPct }) {
         const val = el('span.pv', {}, `${pct}%`), name = el('span.lbl', {}, label);

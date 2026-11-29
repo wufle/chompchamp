@@ -113,6 +113,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var measureView: MeasureView
     /** The wind time picked on the Wind & tide panel, or null for now. */
     private var windTime: Long? = null
+    /** How many days the Wind & tide panel's forecast charts and time slider cover: 1, 3 or 7. */
+    private var windDays: Int
+        get() = prefs.getInt("wind_days", 7).takeIf { it in WIND_DAYS } ?: 7
+        set(v) { prefs.edit().putInt("wind_days", v).apply() }
     /** Tide predictions; null if the asset couldn't be read. */
     private val tides by lazy { runCatching { Tides(this) }.getOrNull() }
     private lateinit var offlineAreas: OfflineAreas
@@ -2853,7 +2857,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 rows.note(if (wind.busy) "Getting the forecast…" else
                     "No forecast yet. With internet, it downloads for the area on screen.")
             } else {
-                val hoursAhead = ((f.tEnd - now) / WindForecast.HOUR).toInt()
+                // As far as the forecast goes, or the days chosen to show.
+                val hoursAhead = minOf(((f.tEnd - now) / WindForecast.HOUR).toInt(), windDays * 24)
                 val pick = windTime
                 val label = TextView(this).apply { textSize = 14f; setTextColor(look.onSurface) }
                 fun describe(t: Long?) {
@@ -2880,6 +2885,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     waveView.invalidate()
                 }
                 if (hoursAhead > 0) {
+                    rows.choiceRow("Days shown", WIND_DAYS.map { "$it" }, WIND_DAYS.indexOf(windDays),
+                        describe = { if (it == "1") "1 day" else "$it days" }) { i ->
+                        windDays = WIND_DAYS[i]
+                        // A time picked past the new end goes back to now.
+                        windTime?.let { if (it > now + windDays * 24 * WindForecast.HOUR) { windTime = null; updateWind(fetch = false); waveView.invalidate() } }
+                        showWindTidePanel()
+                    }
                     rows.note("Forecast time: moves the wind, sea and swell on the map and on the charts below.")
                     slider = com.google.android.material.slider.Slider(this).apply {
                         valueFrom = 0f
@@ -3212,6 +3224,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         private const val WIND_PANEL = "Wind, waves & tide"
         /** Zooming to fit a trip, route or area stops here (about 1:2000), however small it is. */
         private const val MAX_FIT_ZOOM = 16.0
+        /** The choices for how many days of forecast the Wind & tide panel shows. */
+        private val WIND_DAYS = listOf(1, 3, 7)
         /** How long the "Get a chart" offer waits for a first position before offering without one. */
         private const val CHART_OFFER_WAIT_MS = 8_000L
         private const val RELIEF_ONLINE =

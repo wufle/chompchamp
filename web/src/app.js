@@ -30,7 +30,7 @@
   const KEY = 'chompchamp.planner.v1';
   const state = { routes: [], plan: C.emptyRoute(), marks: [], groups: [], track: [], catches: [], trips: [], layers: {}, view: null,
     settings: {}, look: {}, fields: {}, mode: 'chart', nav: null, modeAfterNav: 'chart', recording: false, recSince: 0, anchor: null,
-    allCatches: false, shownTrip: null, gps: false };
+    allCatches: false, shownTrip: null, gps: false, windDays: 7 };
   let storageOk = true;
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '{}');
@@ -42,7 +42,7 @@
     state.trips = (s.trips || []).map((t) => safe(() => C.cleanTrip(t))).filter(Boolean);
     if (s.plan) state.plan = safe(() => C.cleanRoute(s.plan), state.plan);
     state.track = (Array.isArray(s.track) ? s.track : []).filter((p) => p && isFinite(p.lat) && isFinite(p.lon)).map((p) => ({ lat: p.lat, lon: p.lon, t: p.t || 0, sog: p.sog >= 0 ? p.sog : -1 }));
-    for (const k of ['layers', 'view', 'settings', 'look', 'fields', 'mode', 'nav', 'modeAfterNav', 'recording', 'recSince', 'anchor', 'allCatches', 'shownTrip', 'gps']) {
+    for (const k of ['layers', 'view', 'settings', 'look', 'fields', 'mode', 'nav', 'modeAfterNav', 'recording', 'recSince', 'anchor', 'allCatches', 'shownTrip', 'gps', 'windDays']) {
       if (s[k] !== undefined && s[k] !== null) state[k] = s[k];
     }
     // From planner 0.3: its settings lived elsewhere.

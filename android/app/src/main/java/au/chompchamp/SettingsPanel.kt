@@ -224,6 +224,45 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
             parent.addView(row)
         }
 
+        /** Label ............ (1) (3) (7)  One of a few choices; the picked one is filled. */
+        fun choiceRow(label: String, choices: List<String>, selected: Int, describe: (String) -> String = { it },
+                      onPick: (Int) -> Unit) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = (44 * dp).toInt()
+            }
+            row.addView(TextView(ctx).apply {
+                text = label
+                textSize = 14f
+                setTextColor(look.onSurface)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            for ((i, c) in choices.withIndex()) {
+                val on = i == selected
+                row.addView(TextView(ctx).apply {
+                    text = c
+                    textSize = 13f
+                    gravity = Gravity.CENTER
+                    minWidth = (40 * dp).toInt()
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    setTextColor(if (on) ContextCompat.getColor(ctx, R.color.ui_surface) else look.accent)
+                    background = if (on) android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = 14 * dp
+                        setColor(look.accent)
+                    } else look.pillBg()
+                    setPadding((12 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                    contentDescription = describe(c) + if (on) ", selected" else ""
+                    isSelected = on
+                    setOnClickListener { if (!on) onPick(i) }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = (6 * dp).toInt()
+                })
+            }
+            parent.addView(row)
+        }
+
         /**
          * [switch?] Label ............ [slider] 80%
          * percentFrom/To are whole percents; slider steps by 5.

@@ -52,6 +52,8 @@ class ForecastChartView(ctx: Context, private val look: Appearance) : View(ctx) 
     private val dayText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = look.onSurface; textSize = 10.5f * sp; textAlign = Paint.Align.CENTER
     }
+    private val weekday = SimpleDateFormat("EEE", Locale.getDefault())
+    private val hourText = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = look.onSurface; textSize = 10.5f * sp }
     private val shade = Paint().apply { color = look.onSurface; alpha = 14 }
     private val grid = Paint().apply { color = look.muted; alpha = 50; strokeWidth = dp }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -94,6 +96,12 @@ class ForecastChartView(ctx: Context, private val look: Appearance) : View(ctx) 
         return colours.last()
     }
 
+    /** Hours between time labels for a short span (3, 6 or 12, at least 40 dp apart); null for day names. */
+    private fun hourStep(): Int? {
+        val perHour = (right - left) / max(1f, (to() - from()).toFloat() / WindForecast.HOUR)
+        return listOf(3, 6, 12).firstOrNull { it * perHour >= 40 * dp }
+    }
+
     private fun fmt(v: Float) = if (decimals == 0) "${v.roundToInt()}" else String.format(Locale.US, "%.${decimals}f", v)
 
     override fun onDraw(c: Canvas) {
@@ -105,7 +113,9 @@ class ForecastChartView(ctx: Context, private val look: Appearance) : View(ctx) 
         val yMax = max(minTop, ceil((peak * 1.1f) / gridStep) * gridStep)
         fun y(v: Float) = bottom - (bottom - top) * (v / yMax)
 
-        // Days: alternate shading, a name in the middle of each.
+        // Days: alternate shading. A week has a name in the middle of each day; a shorter span is labelled every few
+        // hours instead (as the tide chart is), with the day's name at midnight.
+        val hourStep = hourStep()
         val cal = Calendar.getInstance().apply {
             timeInMillis = from(); set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
         }
@@ -116,8 +126,23 @@ class ForecastChartView(ctx: Context, private val look: Appearance) : View(ctx) 
             val b = minOf(cal.timeInMillis, to())
             val xa = x(a); val xb = x(b)
             if (odd) c.drawRect(xa, 0f, xb, bottom, shade)
-            if (xb - xa > 26 * dp) c.drawText(day.format(Date(a)), (xa + xb) / 2, height - 3 * dp, dayText)
+            if (hourStep == null && xb - xa > 26 * dp) c.drawText(day.format(Date(a)), (xa + xb) / 2, height - 3 * dp, dayText)
             odd = !odd
+        }
+        if (hourStep != null) {
+            val h = Calendar.getInstance().apply {
+                timeInMillis = from(); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+            }
+            while (h.timeInMillis <= to()) {
+                val hr = h.get(Calendar.HOUR_OF_DAY)
+                if (h.timeInMillis >= from() && hr % hourStep == 0) {
+                    val px = x(h.timeInMillis)
+                    c.drawLine(px, top, px, bottom, grid)
+                    val label = if (hr == 0) weekday.format(h.time) else String.format(Locale.US, "%d:00", hr)
+                    if (px + hourText.measureText(label) <= width) c.drawText(label, px + 2 * dp, height - 3 * dp, hourText)
+                }
+                h.add(Calendar.HOUR_OF_DAY, 1)
+            }
         }
         // Scale.
         var g = 0f
