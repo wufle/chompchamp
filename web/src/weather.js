@@ -19,7 +19,8 @@
 
   // ---- The forecast for the area on screen, kept in this browser for when there's no signal ------------------------------------
   try { localStorage.removeItem('chompchamp.planner.forecast'); } catch (e) { /* the one-point forecast of planner 0.3 */ }
-  const wind = { forecast: null, busy: false, error: null, lastTry: 0 };
+  // history: the fetches made, [start time, grid points], for C.windBudgetWait. waiting: a fetch is due but waiting its turn.
+  const wind = { forecast: null, busy: false, error: null, history: [], lastFailure: 0, waiting: false };
   let windTime = null;   // the time picked on the Wind & tide panel, or null for now
   idb.get('wind').then((f) => { if (f && f.u && !wind.forecast) { wind.forecast = f; windChanged(); } }, () => {});
   const windAtNow = (p) => C.windAt(wind.forecast, p.lat, p.lon, Date.now());
@@ -29,19 +30,30 @@
   const shownTime = () => windTime ?? Date.now();
   const windLabel = (t) => new Date(t).toLocaleString([], { weekday: 'short', hour: 'numeric' });
 
-  /** Fetch a forecast for this view if the one kept doesn't cover it, is old, or runs out within a day. */
+  /** Sea and swell only when something shows them: half the downloading without. */
+  const windPanelUp = () => panel.current === WIND_PANEL || windPanelOpening;
+  const wavesWanted = () => wavesOn() || windPanelUp() || fields.isVisible('waves');
+  /** A fetch is due but waiting its turn, or not: the credit and the panel say so. */
+  function setWaiting(on) { if (wind.waiting !== on) { wind.waiting = on; windChanged(); } }
+
+  /**
+   * Fetch a forecast for this view if the one kept doesn't cover it, is old, or runs out within a day (Wind.ensure). Sea
+   * and swell only if wanted. Keeps within the free API's limits, and after a failure tries again in 2 minutes.
+   */
   function fetchWindForView(force = false) {
-    if (!force && !(windOn() || wavesOn())) return;
+    if (!force && !(windOn() || wavesOn() || windPanelUp())) return;
     const b = map.getBounds(), w = b.getWest(), s = b.getSouth(), e = b.getEast(), n = b.getNorth();
     clearTimeout(windRetry);
-    if (!force && C.windFits(wind.forecast, w, s, e, n, wavesOn())) return;
-    if (wind.busy || navigator.onLine === false) return;   // checked again when the fetch ends, or when back online
-    const wait = wind.lastTry + 120000 - Date.now();
-    // Too soon after the last fetch: try again then, for whatever is in view by that time.
-    if (!force && wait > 0) { windRetry = setTimeout(() => fetchWindForView(), wait); return; }
-    wind.busy = true; wind.lastTry = Date.now();
+    const withWaves = wavesWanted();
+    if (!force && C.windFits(wind.forecast, w, s, e, n, withWaves)) { setWaiting(false); return; }
+    if (wind.busy || navigator.onLine === false) { setWaiting(false); return; }   // checked again when the fetch ends, or when back online
+    const g = C.windGrid(w, s, e, n), now = Date.now(), calls = g.nx * g.ny * (withWaves ? 2 : 1);
+    wind.history = wind.history.filter((h) => h[0] > now - 24 * 3600000);
+    const wait = Math.max(C.windBudgetWait(wind.history, calls, now), wind.lastFailure + 120000 - now);
+    // Too soon: try again then, for whatever is in view by that time.
+    if (!force && wait > 0) { windRetry = setTimeout(() => fetchWindForView(), wait); setWaiting(true); return; }
+    wind.busy = true; wind.waiting = false; wind.history.push([now, calls]);
     windChanged();
-    const g = C.windGrid(w, s, e, n);
     const chunks = [];
     for (let i = 0; i < g.pts.length; i += 100) chunks.push(g.pts.slice(i, i + 100));
     const ll = (c) => `latitude=${c.map((p) => p.lat.toFixed(4)).join(',')}&longitude=${c.map((p) => p.lon.toFixed(4)).join(',')}`;
@@ -51,22 +63,21 @@
       if (!r.ok) throw new Error(body.reason || `HTTP ${r.status}`);
       return body;
     };
+    // All the requests at once: each takes a second or two, so one after another a fetch took several times as long.
     (async () => {
       try {
-        const winds = [];
-        for (const c of chunks) winds.push(await get(`https://api.open-meteo.com/v1/forecast?${ll(c)}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
-          '&models=ecmwf_ifs&forecast_days=7&wind_speed_unit=kn&timeformat=unixtime&cell_selection=sea'));
         // Waves are optional: the wind still works if they fail. "nearest", so a point on land stays empty.
-        let marine = [];
-        try {
-          for (const c of chunks) marine.push(await get(`https://marine-api.open-meteo.com/v1/marine?${ll(c)}&hourly=${C.WAVE_KEYS.join(',')}` +
-            '&models=meteofrance_wave&forecast_days=7&timeformat=unixtime&cell_selection=nearest'));
-        } catch (e) { marine = null; }
+        const marineP = withWaves ? Promise.all(chunks.map((c) => get(`https://marine-api.open-meteo.com/v1/marine?${ll(c)}&hourly=${C.WAVE_KEYS.join(',')}` +
+          '&models=meteofrance_wave&forecast_days=7&timeformat=unixtime&cell_selection=nearest'))).catch(() => null) : Promise.resolve(null);
+        const winds = await Promise.all(chunks.map((c) => get(`https://api.open-meteo.com/v1/forecast?${ll(c)}&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m` +
+          '&models=ecmwf_ifs&forecast_days=7&wind_speed_unit=kn&timeformat=unixtime&cell_selection=sea')));
+        const marine = await marineP;
         wind.forecast = C.parseWindGrid(g, winds, marine, Date.now());
-        wind.error = null;
+        wind.error = null; wind.lastFailure = 0;
         idb.put('wind', wind.forecast).catch(() => {});
       } catch (e) {
         wind.error = `Couldn't get the wind forecast (${e.message})`;
+        wind.lastFailure = Date.now();
       }
       wind.busy = false;
       windChanged();
@@ -88,7 +99,10 @@
     if (on) {
       const what = wOn && vOn ? 'Wind & waves' : wOn ? 'Wind' : 'Waves';
       const by = [wOn ? 'ECMWF' : null, vOn ? 'Copernicus Marine' : null].filter(Boolean).join(', ');
-      c.textContent = !f && wind.busy ? `${what}: getting the forecast…` : !f ? `${what}: no forecast yet (needs internet) · tap`
+      // Downloading, or waiting its turn: say so, as the area newly on screen has no streaks yet.
+      const loading = wind.busy || wind.waiting;
+      c.textContent = !f && loading ? `${what}: getting the forecast…` : !f ? `${what}: no forecast yet (needs internet) · tap`
+        : loading ? `${what}: getting this area…`
         : t > C.windEnd(f) ? `${what}: forecast ran out · go online` : vOn && !f.waves ? 'Waves: not in this forecast yet · go online'
           : `${what} ${windTime === null ? 'now' : windLabel(t)} · ${by} via Open-Meteo.com`;
     }
@@ -408,11 +422,15 @@
   /** The choices for how many days of forecast the panel shows (state.windDays). */
   const WIND_DAYS = [1, 3, 7];
   let panelBusy = false;   // a change made on the panel itself redraws in place, not by rebuilding it
+  let windPanelOpening = false;   // while it opens, before it is the panel shown
   const refreshWindPanel = () => { if (panel.current === WIND_PANEL && !panelBusy) showWindTidePanel(); };
   function showWindTidePanel() {
     const hereP = lastPos() || mapCentre(), now = Date.now();
     const f = wind.forecast;
-    if ((!f || !C.windAt(f, hereP.lat, hereP.lon, now)) && !wind.busy && navigator.onLine !== false && now - wind.lastTry > 120000) { panelBusy = true; fetchWindForView(true); panelBusy = false; }
+    // No forecast here, or no sea and swell (not downloaded while nothing shows them): get them (this panel refreshes after).
+    if ((!f || !f.waves || !C.windAt(f, hereP.lat, hereP.lon, now)) && !wind.busy && !wind.waiting && navigator.onLine !== false) {
+      panelBusy = true; windPanelOpening = true; fetchWindForView(); windPanelOpening = false; panelBusy = false;
+    }
     panel.show(WIND_PANEL, (rows) => {
       rows.section('Wind, sea & swell forecast');
       for (const [key, name] of [['wind', 'Wind on the map'], ['waves', 'Sea & swell on the map']]) {
@@ -421,7 +439,7 @@
           onChecked: (on) => { state.layers[key] = { ...layerState(key, false), on }; save(); panelBusy = true; windChanged(); fetchWindForView(); panelBusy = false; },
           onPct: (p) => { state.layers[key] = { ...layerState(key, false), pct: p }; save(); panelBusy = true; windChanged(); panelBusy = false; } });
       }
-      if (!f) rows.note(wind.busy ? 'Getting the forecast…' : 'No forecast yet. With internet, it downloads for the area on screen.');
+      if (!f) rows.note(wind.busy || wind.waiting ? 'Getting the forecast…' : 'No forecast yet. With internet, it downloads for the area on screen.');
       else {
         // As far as the forecast goes, or the days chosen to show.
         const days = WIND_DAYS.includes(state.windDays) ? state.windDays : 7;
@@ -473,6 +491,7 @@
             const ch = forecastChart(wavePts, { stops: WAVE_STOPS.map((s) => s * hk), colours: WAVE_COLOURS, unit: C.Units.height.unit, minTop: 2 * hk, step: niceStep(hk), decimals: 1 }, sel, onPick, 150);
             charts.push(ch); rows.view(ch);
           } else if (f.waves) rows.note('No sea & swell forecast here (land, or too close to the coast for the model).');
+          else if (wind.busy || wind.waiting) rows.note('Getting the sea & swell forecast…');
         }
         const ago = Math.round((now - f.fetched) / 60000);
         rows.note(`ECMWF IFS 9 km forecast via Open-Meteo.com (CC BY 4.0), downloaded ${ago < 60 ? `${ago} min ago` : `${Math.round(ago / 60)} h ago`} ` +

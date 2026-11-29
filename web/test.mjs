@@ -338,6 +338,16 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(C.sectionFor(-32.0533, 115.7491, ['wa']), null);
 }
 
+// Wind fetch budget: the same cases as WindBoxTest.budgetWait
+{
+  const min = 60000, B = C.windBudgetWait;
+  assert.equal(B([], 289, 0), 0); assert.equal(B([[0, 289]], 289, 1000), 9000); assert.equal(B([[0, 289]], 289, 30000), 0);
+  assert.equal(B([[0, 289], [10000, 289]], 289, 15000), 45000);
+  assert.equal(B([[0, 50]], 50, 4000), 6000);
+  const hourFull = Array.from({ length: 15 }, (_, i) => [i * 3 * min, 289]);
+  assert.equal(B(hourFull, 289, 45 * min), 15 * min); assert.equal(B(hourFull, 100, 45 * min), 0);
+}
+
 // Units: the same cases as UnitsTest.kt
 {
   const U = C.Units;

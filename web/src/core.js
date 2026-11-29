@@ -1261,6 +1261,24 @@ const Core = (() => {
     const step = f.nx > 1 ? (f.e - f.w) / (f.nx - 1) : 0;
     return covers && step <= windGrid(w, s, e, n).step * 1.5 + 1e-9;
   }
+  /**
+   * How long to wait before a fetch of [calls] grid points may start, given the fetches made ([history]: [start time,
+   * points], oldest first) (WindBox.budgetWait). Open-Meteo's free API allows 600 calls a minute, 5000 an hour and
+   * 10,000 a day; each point is counted as a call (its terms don't say how a request for many places is counted).
+   */
+  function windBudgetWait(history, calls, now) {
+    const HOUR = 3600000;
+    let wait = 0;
+    const last = history[history.length - 1];
+    if (last) wait = Math.max(wait, last[0] + 10000 - now);
+    for (const [win, limit] of [[60000, 600], [HOUR, 4500], [24 * HOUR, 9000]]) {
+      const recent = history.filter((h) => h[0] > now - win);
+      let sum = recent.reduce((a, h) => a + h[1], 0) + calls;
+      // Wait for enough of the oldest to drop out of the window.
+      for (const [t, c] of recent) { if (sum <= limit) break; sum -= c; wait = Math.max(wait, t + win - now); }
+    }
+    return Math.max(0, wait);
+  }
   /** Open-Meteo answers one place as an object and several as an array. */
   const asList = (j) => (Array.isArray(j) ? j : [j]);
   /** Build the forecast from the wind answers (one per chunk of up to 100 points) and, if any, the marine ones. */
@@ -1416,7 +1434,7 @@ const Core = (() => {
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,
-    Units, UNIT_CHOICES, alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
+    Units, UNIT_CHOICES, windBudgetWait, alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
     tripOf, cleanTrip, tripAvg, tripDuration, encodeTrip, decodeTrip, catchesIn, archiveTrack, tripGpx, speedCsv, dayLabel, TRACK_MAX, GAP_MS,
     windGrid, windFits, parseWindGrid, windEnd, windCovers, windAt, wavesAt, waveFrame, windFrame, windShort, wavesShort, WAVE_KEYS, scaleBar,
     parseVessels, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };

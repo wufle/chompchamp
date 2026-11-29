@@ -2808,9 +2808,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val by = listOfNotNull("ECMWF".takeIf { windOn }, "Copernicus Marine".takeIf { wavesOn }).joinToString(", ")
             val f = wind.forecast
             val t = windTime ?: System.currentTimeMillis()
+            // Downloading, or waiting its turn: say so, as the area newly on screen has no streaks yet.
+            val loading = wind.busy || windWaiting
             windCredit.text = when {
-                f == null && wind.busy -> "$what: getting the forecast…"
+                f == null && loading -> "$what: getting the forecast…"
                 f == null -> "$what: no forecast yet (needs internet) · tap"
+                loading -> "$what: getting this area…"
                 t > f.tEnd -> "$what: forecast ran out · go online"
                 wavesOn && f.waves == null -> "Waves: not in this forecast yet · go online"
                 else -> "$what ${if (windTime == null) "now" else windLabel(t)} · $by via Open-Meteo.com"
@@ -2819,16 +2822,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
+    /** A forecast for the view is due but waiting its turn (see Wind.ensure). */
+    private var windWaiting = false
+
+    /** Sea and swell only when something shows them: half the downloading without. */
+    private fun wavesWanted() = layers.isOn(MapOverlay.WAVES) || windTidePanelOpen || fields.isVisible(DataField.WAVES)
+
     private fun fetchWindForView(force: Boolean = false) {
-        if (!force && !((layers.isOn(MapOverlay.WIND) || layers.isOn(MapOverlay.WAVES)) && started)) return
+        if (!force && !((layers.isOn(MapOverlay.WIND) || layers.isOn(MapOverlay.WAVES) || windTidePanelOpen) && started)) return
         val b = map?.projection?.visibleRegion?.latLngBounds ?: return
         if (!b.latitudeSouth.isFinite() || b.latitudeNorth <= b.latitudeSouth) return
         val wait = wind.ensure(b.longitudeWest, b.latitudeSouth, b.longitudeEast, b.latitudeNorth, force,
-            wantWaves = layers.isOn(MapOverlay.WAVES))
+            wantWaves = wavesWanted())
         // Too soon after the last fetch: try again then, for whatever is in view by that time.
         windView.removeCallbacks(windRetry)
         if (wait > 0) windView.postDelayed(windRetry, wait)
-        if (wind.busy) updateWind(fetch = false)
+        val waiting = wait > 0
+        if (waiting != windWaiting || wind.busy) {
+            windWaiting = waiting
+            updateWind(fetch = false)
+            refreshWindTidePanel()
+        }
     }
 
     private val windRetry = Runnable { fetchWindForView() }
@@ -2867,6 +2881,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         windTidePanelOpen = true
         val dp = resources.displayMetrics.density
         val here = lastPos() ?: map?.cameraPosition?.target?.let { LatLon(it.latitude, it.longitude) }
+        // Sea and swell aren't downloaded while nothing shows them: get them now (a refresh of this panel follows).
+        if (wind.forecast?.waves == null && !wind.busy && !windWaiting) fetchWindForView()
         panel.show(WIND_PANEL, { rows ->
             rows.section("Wind, sea & swell forecast")
             val f = wind.forecast
@@ -2886,7 +2902,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 )
             }
             if (f == null) {
-                rows.note(if (wind.busy) "Getting the forecast…" else
+                rows.note(if (wind.busy || windWaiting) "Getting the forecast…" else
                     "No forecast yet. With internet, it downloads for the area on screen.")
             } else {
                 // As far as the forecast goes, or the days chosen to show.
@@ -2979,6 +2995,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                         charts += chart
                         rows.custom(chart, 150)
                     } else if (f.waves != null) rows.note("No sea & swell forecast here (land, or too close to the coast for the model).")
+                    else if (wind.busy || windWaiting) rows.note("Getting the sea & swell forecast…")
                 }
                 val ago = ((now - f.fetched) / 60_000).toInt()
                 rows.note("ECMWF IFS 9 km forecast via Open-Meteo.com (CC BY 4.0), downloaded " +

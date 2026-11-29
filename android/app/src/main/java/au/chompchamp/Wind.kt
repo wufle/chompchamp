@@ -7,7 +7,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -225,6 +227,31 @@ object WindBox {
         val step = if (f.nx > 1) (f.e - f.w) / (f.nx - 1) else 0.0
         return covers && step <= grid(w, s, e, n).step * 1.5 + 1e-9
     }
+
+    /** At least this long between fetches, so panning about doesn't fetch every few seconds. */
+    const val MIN_GAP_MS = 10_000L
+
+    /**
+     * How long to wait before a fetch of [calls] grid points may start, given the fetches made ([history]: start time
+     * and points, oldest first). Open-Meteo's free API allows 600 calls a minute, 5000 an hour and 10,000 a day; we
+     * count each point as a call (its terms don't say how a request for many places is counted) and keep under them
+     * in any minute, hour and day, with a little room to spare for the hour and the day.
+     */
+    fun budgetWait(history: List<Pair<Long, Int>>, calls: Int, now: Long): Long {
+        var wait = 0L
+        history.lastOrNull()?.let { (t, _) -> wait = max(wait, t + MIN_GAP_MS - now) }
+        for ((window, limit) in listOf(60_000L to 600, WindForecast.HOUR to 4500, 24 * WindForecast.HOUR to 9000)) {
+            val recent = history.filter { it.first > now - window }
+            var sum = recent.sumOf { it.second } + calls
+            // Wait for enough of the oldest to drop out of the window.
+            for ((t, c) in recent) {
+                if (sum <= limit) break
+                sum -= c
+                wait = max(wait, t + window - now)
+            }
+        }
+        return max(0L, wait)
+    }
 }
 
 /**
@@ -240,8 +267,9 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
         private set
     @Volatile var lastError: String? = null
         private set
-    private var lastTry = 0L
-    private val RETRY_MS = 2 * 60_000L
+    /** Fetches made (start time, grid points asked for), for [WindBox.budgetWait]; the last day's. */
+    private val history = ArrayList<Pair<Long, Int>>()
+    private var lastFailure = 0L
 
     /** Called on the main thread when a new forecast arrives (or a fetch fails). */
     var onChanged: (() -> Unit)? = null
@@ -254,98 +282,125 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
 
     /**
      * Fetch a forecast for this view if the one we have doesn't cover it ([WindBox.fits]), is more than 3 hours old,
-     * or runs out within a day. Tries at most every 2 minutes. Returns 0, or how long to wait before calling again
-     * when it was too soon to try (call again then, so the area now in view still gets a forecast).
+     * or runs out within a day. Sea and swell only if [wantWaves] (half the requests without). Keeps within the free
+     * API's limits ([WindBox.budgetWait]), and after a failure tries again in 2 minutes. Returns 0, or how long to
+     * wait before calling again when it was too soon to try (call again then, so the area now in view still gets a
+     * forecast).
      */
     fun ensure(w: Double, s: Double, e: Double, n: Double, force: Boolean = false, wantWaves: Boolean = false): Long {
         val now = System.currentTimeMillis()
         if (!force && WindBox.fits(forecast, w, s, e, n, wantWaves, now)) return 0
         if (busy) return 0   // onChanged follows, and the caller checks again then
-        val wait = lastTry + RETRY_MS - now
+        val g = WindBox.grid(w, s, e, n)
+        val calls = g.nx * g.ny * (if (wantWaves) 2 else 1)
+        history.removeAll { it.first < now - 24 * WindForecast.HOUR }
+        val wait = max(WindBox.budgetWait(history, calls, now), lastFailure + 2 * 60_000L - now)
         if (!force && wait > 0) return wait
         busy = true
-        lastTry = now
-        val g = WindBox.grid(w, s, e, n)
-        val bw = g.w; val bs = g.s; val step = g.step; val nx = g.nx; val ny = g.ny
+        history += now to calls
         io.execute {
-            val result = runCatching { fetch(bw, bs, step, nx, ny) }
+            val result = runCatching { fetch(g.w, g.s, g.step, g.nx, g.ny, wantWaves) }
             post?.invoke(Runnable {
                 busy = false
-                result.onSuccess { forecast = it; lastError = null }
-                    .onFailure { lastError = "Couldn't get the wind forecast (${it.message ?: it.javaClass.simpleName})" }
+                result.onSuccess { forecast = it; lastError = null; lastFailure = 0 }
+                    .onFailure {
+                        lastFailure = System.currentTimeMillis()
+                        lastError = "Couldn't get the wind forecast (${it.message ?: it.javaClass.simpleName})"
+                    }
                 onChanged?.invoke()
             })
         }
         return 0
     }
 
-    private fun fetch(w: Double, s: Double, step: Double, nx: Int, ny: Int): WindForecast {
+    /**
+     * Wind (and, if [withWaves], sea and swell) for the grid, in requests of up to 100 points, all at once: each takes
+     * a second or two, so one after another a fetch took several times as long.
+     */
+    private fun fetch(w: Double, s: Double, step: Double, nx: Int, ny: Int, withWaves: Boolean): WindForecast {
         val pts = (0 until ny).flatMap { r -> (0 until nx).map { c -> (s + r * step) to (w + c * step) } }
-        var hours = -1
-        var t0 = 0L
-        lateinit var u: FloatArray
-        lateinit var v: FloatArray
-        lateinit var g: FloatArray
-        for (chunk in pts.indices.chunked(100)) {
-            val lats = chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].first) }
-            val lons = chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].second) }
-            val url = "https://api.open-meteo.com/v1/forecast?latitude=$lats&longitude=$lons" +
-                "&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=ecmwf_ifs&forecast_days=7" +
-                "&wind_speed_unit=kn&timeformat=unixtime&cell_selection=sea"
-            val text = get(url)
-            val arr = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(org.json.JSONObject(text))
-            for ((j, idx) in chunk.withIndex()) {
-                val h = arr.getJSONObject(j).getJSONObject("hourly")
-                val times = h.getJSONArray("time")
-                if (hours < 0) {
-                    hours = times.length()
-                    t0 = times.getLong(0) * 1000
-                    val m = nx * ny * hours
-                    u = FloatArray(m) { Float.NaN }; v = FloatArray(m) { Float.NaN }; g = FloatArray(m) { Float.NaN }
-                }
-                val sp = h.getJSONArray("wind_speed_10m")
-                val dr = h.getJSONArray("wind_direction_10m")
-                val gu = h.getJSONArray("wind_gusts_10m")
-                for (t in 0 until min(hours, sp.length())) {
-                    if (sp.isNull(t) || dr.isNull(t)) continue
-                    val kn = sp.getDouble(t)
-                    val rad = Math.toRadians(dr.getDouble(t))
-                    val k = t * nx * ny + idx
-                    u[k] = (-kn * sin(rad)).toFloat()
-                    v[k] = (-kn * cos(rad)).toFloat()
-                    if (!gu.isNull(t)) g[k] = gu.getDouble(t).toFloat()
+        val chunks = pts.indices.chunked(100)
+        fun where(chunk: List<Int>) = "latitude=" + chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].first) } +
+            "&longitude=" + chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].second) }
+        val pool = Executors.newFixedThreadPool(chunks.size * (if (withWaves) 2 else 1))
+        try {
+            val windJobs = chunks.map { chunk ->
+                pool.submit(Callable {
+                    get("https://api.open-meteo.com/v1/forecast?${where(chunk)}" +
+                        "&hourly=wind_speed_10m,wind_direction_10m,wind_gusts_10m&models=ecmwf_ifs&forecast_days=7" +
+                        "&wind_speed_unit=kn&timeformat=unixtime&cell_selection=sea")
+                })
+            }
+            // "nearest", not "sea": a point on land stays empty rather than borrowing the sea next to it.
+            val waveJobs = if (!withWaves) null else chunks.map { chunk ->
+                pool.submit(Callable {
+                    runCatching {
+                        get("https://marine-api.open-meteo.com/v1/marine?${where(chunk)}" +
+                            "&hourly=${WAVE_KEYS.joinToString(",")}&models=meteofrance_wave&forecast_days=7" +
+                            "&timeformat=unixtime&cell_selection=nearest")
+                    }.getOrNull()
+                })
+            }
+            var hours = -1
+            var t0 = 0L
+            lateinit var u: FloatArray
+            lateinit var v: FloatArray
+            lateinit var g: FloatArray
+            for ((ci, chunk) in chunks.withIndex()) {
+                val arr = list(windJobs[ci].get())
+                for ((j, idx) in chunk.withIndex()) {
+                    val h = arr.getJSONObject(j).getJSONObject("hourly")
+                    val times = h.getJSONArray("time")
+                    if (hours < 0) {
+                        hours = times.length()
+                        t0 = times.getLong(0) * 1000
+                        val m = nx * ny * hours
+                        u = FloatArray(m) { Float.NaN }; v = FloatArray(m) { Float.NaN }; g = FloatArray(m) { Float.NaN }
+                    }
+                    val sp = h.getJSONArray("wind_speed_10m")
+                    val dr = h.getJSONArray("wind_direction_10m")
+                    val gu = h.getJSONArray("wind_gusts_10m")
+                    for (t in 0 until min(hours, sp.length())) {
+                        if (sp.isNull(t) || dr.isNull(t)) continue
+                        val kn = sp.getDouble(t)
+                        val rad = Math.toRadians(dr.getDouble(t))
+                        val k = t * nx * ny + idx
+                        u[k] = (-kn * sin(rad)).toFloat()
+                        v[k] = (-kn * cos(rad)).toFloat()
+                        if (!gu.isNull(t)) g[k] = gu.getDouble(t).toFloat()
+                    }
                 }
             }
+            // The wind still works if the waves fail.
+            val waves = waveJobs?.let { jobs ->
+                runCatching { parseWaves(chunks, jobs.map { it.get() ?: throw java.io.IOException("no waves") }, nx, ny, t0, hours) }.getOrNull()
+            }
+            val f = WindForecast(w, s, w + (nx - 1) * step, s + (ny - 1) * step, nx, ny, t0, hours,
+                System.currentTimeMillis(), u, v, g, waves)
+            f.save(file)
+            return f
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        } finally {
+            pool.shutdownNow()
         }
-        // Waves from the marine API on the same grid; the wind still works if this fails.
-        val waves = runCatching { fetchWaves(pts, nx, ny, t0, hours) }.getOrNull()
-        val f = WindForecast(w, s, w + (nx - 1) * step, s + (ny - 1) * step, nx, ny, t0, hours,
-            System.currentTimeMillis(), u, v, g, waves)
-        f.save(file)
-        return f
     }
 
-    private fun fetchWaves(pts: List<Pair<Double, Double>>, nx: Int, ny: Int, t0: Long, hours: Int): WaveGrids {
+    /** Open-Meteo answers one place as an object and several as an array. */
+    private fun list(text: String) = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(org.json.JSONObject(text))
+
+    private fun parseWaves(chunks: List<List<Int>>, texts: List<String>, nx: Int, ny: Int, t0: Long, hours: Int): WaveGrids {
         val m = nx * ny * hours
-        val keys = listOf("wave_height", "wind_wave_height", "wind_wave_direction", "wind_wave_period",
-            "swell_wave_height", "swell_wave_direction", "swell_wave_period")
-        val out = List(keys.size) { FloatArray(m) { Float.NaN } }
-        for (chunk in pts.indices.chunked(100)) {
-            val lats = chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].first) }
-            val lons = chunk.joinToString(",") { String.format(Locale.US, "%.4f", pts[it].second) }
-            // "nearest", not "sea": a point on land stays empty rather than borrowing the sea next to it.
-            val url = "https://marine-api.open-meteo.com/v1/marine?latitude=$lats&longitude=$lons" +
-                "&hourly=${keys.joinToString(",")}&models=meteofrance_wave&forecast_days=7" +
-                "&timeformat=unixtime&cell_selection=nearest"
-            val text = get(url)
-            val arr = if (text.trimStart().startsWith("[")) JSONArray(text) else JSONArray().put(org.json.JSONObject(text))
+        val out = List(WAVE_KEYS.size) { FloatArray(m) { Float.NaN } }
+        for ((ci, chunk) in chunks.withIndex()) {
+            val arr = list(texts[ci])
             for ((j, idx) in chunk.withIndex()) {
                 val h = arr.getJSONObject(j).getJSONObject("hourly")
                 val times = h.getJSONArray("time")
                 for (t in 0 until times.length()) {
                     val hr = ((times.getLong(t) * 1000 - t0) / WindForecast.HOUR).toInt()
                     if (hr !in 0 until hours) continue
-                    for ((ki, key) in keys.withIndex()) {
+                    for ((ki, key) in WAVE_KEYS.withIndex()) {
                         val a = h.optJSONArray(key) ?: continue
                         if (t < a.length() && !a.isNull(t)) out[ki][hr * nx * ny + idx] = a.getDouble(t).toFloat()
                     }
@@ -377,5 +432,7 @@ class Wind(private val dir: File, private val userAgent: String, private val io:
         const val CREDIT = "Wind: ECMWF via Open-Meteo.com (CC BY 4.0)"
         const val WAVE_CREDIT = "Waves: generated using E.U. Copernicus Marine Service Information (MFWAM), via Open-Meteo.com"
         const val LINK = "https://open-meteo.com/"
+        private val WAVE_KEYS = listOf("wave_height", "wind_wave_height", "wind_wave_direction", "wind_wave_period",
+            "swell_wave_height", "swell_wave_direction", "swell_wave_period")
     }
 }

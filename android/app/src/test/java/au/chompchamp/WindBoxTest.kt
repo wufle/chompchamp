@@ -42,4 +42,21 @@ class WindBoxTest {
         assertFalse(fits(wa, 112.0, -24.0, 126.0, -8.0))                    // panned north to the Kimberley
         assertFalse(fits(wa, 115.5, -32.2, 115.9, -31.9))                   // zoomed in: too coarse
     }
+
+    @Test
+    fun budgetWait() {
+        val min = 60_000L
+        assertTrue(WindBox.budgetWait(emptyList(), 289, 0) == 0L)
+        // Two fetches of 289 points fit in a minute (600), 10 s apart; a third waits for the first to be a minute old.
+        assertTrue(WindBox.budgetWait(listOf(0L to 289), 289, 1000) == 9000L)
+        assertTrue(WindBox.budgetWait(listOf(0L to 289), 289, 30_000) == 0L)
+        assertTrue(WindBox.budgetWait(listOf(0L to 289, 10_000L to 289), 289, 15_000) == 45_000L)
+        // A small fetch still waits the 10 s.
+        assertTrue(WindBox.budgetWait(listOf(0L to 50), 50, 4000) == 6000L)
+        // 15 full fetches (4335 points) in the last hour: the next 289 would pass 4500, so wait for the oldest to drop out.
+        val hourFull = (0 until 15).map { it * 3 * min to 289 }
+        val now = 45 * min
+        assertTrue(WindBox.budgetWait(hourFull, 289, now) == 60 * min - now)
+        assertTrue(WindBox.budgetWait(hourFull, 100, now) == 0L)
+    }
 }
