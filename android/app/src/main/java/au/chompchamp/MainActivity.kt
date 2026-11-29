@@ -56,6 +56,9 @@ import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression as Ex
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.offline.OfflineManager
 import java.io.File
 import java.text.SimpleDateFormat
@@ -219,6 +222,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
         prefs = getSharedPreferences("app", MODE_PRIVATE)
         settings = Settings(prefs)
+        settings.applyUnits()
         layers = MapLayers(prefs)
         store = Store(File(filesDir, "data"))
         navigator = Navigator(settings)
@@ -513,9 +517,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val d = drift.drift()
                 summary = (d?.let {
                     if (it.first < 0.05) "Not drifting"
-                    else "Drift ${String.format(Locale.US, "%.1f", it.first)} kn → ${Geo.fmtBearing(it.second)}  " +
+                    else "Drift ${Units.speedText(it.first)} → ${Geo.fmtBearing(it.second)}  " +
                         "(line shows ${settings.driftProjectMin.toInt()} min)"
-                } ?: "Measuring drift…") + (anchor?.let { "\nAnchor alarm ON · ${settings.anchorRadiusM.toInt()} m" } ?: "")
+                } ?: "Measuring drift…") + (anchor?.let { "\nAnchor alarm ON · ${Units.short(settings.anchorRadiusM)}" } ?: "")
                 actions = listOf(
                     ModeAction(R.drawable.ic_star, "Mark", "Mark a catch here") { markCatch() },
                     ModeAction(R.drawable.ic_anchor, "Anchor", if (anchor == null) "Set anchor alarm" else "Turn anchor alarm off",
@@ -613,7 +617,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val len = plan.lengthNm()
         val name = plan.name.ifBlank { "Unsaved route" }
         return "$name · $n waypoints · ${Geo.fmtDist(len)} · " +
-            "${Geo.fmtDuration(len / settings.planSpeedKn)} @ ${settings.planSpeedKn.toInt()} kn"
+            "${Geo.fmtDuration(len / settings.planSpeedKn)} @ ${Units.speedWhole(settings.planSpeedKn)}"
     }
 
     private fun planChanged() {
@@ -761,11 +765,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             val label = "Leg ${leg + 1} (${a.name} → ${b.name})"
             if (land) issues.add("⛔ $label crosses LAND")
-            shallowest?.let { if (it < safety) issues.add("⚠ $label: depth may be under ${safety.toInt()} m (shallowest band from $it m)") }
+            shallowest?.let { if (it < safety) issues.add("⚠ $label: depth may be under ${Units.depthText(safety)} (shallowest band from ${Units.depthText(it.toDouble())})") }
             if (unknown) issues.add("⚠ $label: no depth data for part of this leg")
             zones.forEach { issues.add("ℹ $label passes through no-fishing zone: $it (transit OK, no fishing)") }
         }
-        val body = (if (issues.isEmpty()) "No land, shallow water (< ${safety.toInt()} m) or no-fishing zones found on the route."
+        val body = (if (issues.isEmpty()) "No land, shallow water (< ${Units.depthText(safety)}) or no-fishing zones found on the route."
         else issues.joinToString("\n\n")) +
             "\n\nDepths are survey data around the South West's harbours, a 30 m model over the shelf from Kalbarri to " +
             "Cape Leeuwin and a 250 m model elsewhere, measured from about mean sea level: " +
@@ -1092,7 +1096,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         overlays.setAnchor(anchor, settings.anchorRadiusM)
         refreshModePanel()
         // Above the mode buttons, not over them as a toast would be.
-        snack(if (anchor != null) "Anchor alarm set: ${settings.anchorRadiusM.toInt()} m" else "Anchor alarm off").setDuration(2500).show()
+        snack(if (anchor != null) "Anchor alarm set: ${Units.short(settings.anchorRadiusM)}" else "Anchor alarm off").setDuration(2500).show()
         updateBanner()
     }
 
@@ -1512,11 +1516,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun showVessel(v: Vessel) {
         val here = lastPos()
         val min = (System.currentTimeMillis() - v.seen) / 60_000
-        val size = if (v.lengthM > 0) "${v.lengthM} m" + (if (v.beamM > 0) " × ${v.beamM} m" else "") else null
+        val size = if (v.lengthM > 0) Units.short(v.lengthM.toDouble()) + (if (v.beamM > 0) " × ${Units.short(v.beamM.toDouble())}" else "") else null
         val lines = listOfNotNull(
             listOfNotNull(v.typeName, size, v.statusName).joinToString(" · "),
             "Last heard " + if (min < 1) "less than a minute ago" else "$min min ago",
-            v.sog?.let { s -> String.format(Locale.US, "%.1f kn", s) + (v.cog?.takeIf { v.moving }?.let { " → ${Geo.fmtBearing(it)}" } ?: "") },
+            v.sog?.let { s -> Units.speedText(s) + (v.cog?.takeIf { v.moving }?.let { " → ${Geo.fmtBearing(it)}" } ?: "") },
             here?.let { Geo.fromBoat(it, v.pos) },
             v.destination.takeIf { it.isNotBlank() }?.let { "Destination: $it" },
             listOfNotNull("MMSI ${v.mmsi}", v.callsign.takeIf { it.isNotBlank() }, v.flag.takeIf { it.isNotBlank() }).joinToString(" · "),
@@ -1585,8 +1589,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val about = if (source.isEmpty()) "" else "\n\n" + source.joinToString("\n") +
             "\nDepths are from about mean sea level: less water at low tide."
         val tide = tideNow(p)?.let { (h, rising) ->
-            "\n\nTide now (est.): " + String.format(Locale.US, "%+.2f m, %s", h, if (rising) "rising" else "falling") +
-                (chart?.let { depthNow(it, p) }?.takeIf { it != "--" && it != "land" }?.let { ". Depth now about $it m" } ?: "")
+            "\n\nTide now (est.): " + "${Units.tide(h)} ${Units.height.unit}, ${if (rising) "rising" else "falling"}" +
+                (chart?.let { depthNow(it, p) }?.takeIf { it != "--" && it != "land" }?.let { ". Depth now about $it ${Units.depth.unit}" } ?: "")
         }.orEmpty()
         val windHere = wind.forecast?.at(p.lat, p.lon, windTime ?: System.currentTimeMillis())?.let {
             "\nWind " + (if (windTime == null) "now" else windLabel(windTime!!)) + " (forecast): " + it.text()
@@ -1708,6 +1712,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun onSettingsChanged() {
+        // Units: the field labels, contour labels, scale bar and anything open say them.
+        fields.relabel()
+        map?.style?.let { applyDepthUnit(it) }
+        scaleBar.refresh()
+        measureView.invalidate()
+        updateWind(fetch = false)
+        refreshWindTidePanel()
         overlays.setTrack(visibleTrack())
         overlays.setAnchor(anchor, settings.anchorRadiusM)
         updateRecording(ask = true)
@@ -2231,11 +2242,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
             ais.install(style, resources.displayMetrics.density)
             overlays.install(style)
             layers.apply(style)
+            applyDepthUnit(style)
             refreshOverlays()
             tripLog.trip(shownTrip)?.let { showTripOnMap(it, tripLog.points(it.id), zoom = false) }
             startLocation(style)
             offerChartIfNone()
         }
+    }
+
+    /** Contour labels in the depth unit picked (the chart gives metres): whole feet, fathoms to one place under 10. */
+    private fun applyDepthUnit(style: Style) {
+        val v = Ex.product(Ex.toNumber(Ex.get("depth")), Ex.literal(Units.depth.perM))
+        val text = when (Units.depth) {
+            Units.Depth.M -> Ex.get("depth")
+            Units.Depth.FT -> Ex.round(v)
+            Units.Depth.FM -> Ex.switchCase(Ex.lt(v, Ex.literal(10)),
+                Ex.division(Ex.round(Ex.product(v, Ex.literal(10))), Ex.literal(10)), Ex.round(v))
+        }
+        for (l in style.layers) if (l.id.startsWith("contour-label@")) (l as? SymbolLayer)?.setProperties(PropertyFactory.textField(Ex.toString(text)))
     }
 
     // ---- No chart yet: offer the one for where you are ---------------------------------
@@ -2626,7 +2650,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun updateFields(loc: Location, pos: LatLon, sog: Double?, cog: Double?, d: Pair<Double, Double>?) {
-        fields.set(DataField.SOG, sog?.let { String.format(Locale.US, "%.1f", it) } ?: "--.-")
+        fields.set(DataField.SOG, sog?.let { Units.speed(it) } ?: "--.-")
         fields.set(DataField.SOG_KMH, sog?.let { String.format(Locale.US, "%.1f", it * 1.852) } ?: "--.-")
         fields.set(DataField.COG, cog?.let { Geo.fmtBearing(it) } ?: "---°")
         fields.set(DataField.POSITION, "${Geo.formatDdm(loc.latitude, true)}\n${Geo.formatDdm(loc.longitude, false)}")
@@ -2635,11 +2659,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fields.set(DataField.WIND, wind.forecast?.at(pos.lat, pos.lon, System.currentTimeMillis())?.short() ?: "--")
         fields.set(DataField.WAVES, wind.forecast?.wavesAt(pos.lat, pos.lon, System.currentTimeMillis())?.short() ?: "--")
         fields.set(DataField.TIDE, tideNow(pos)?.let { (h, rising) ->
-            String.format(Locale.US, "%+.2f %s", h, if (rising) "↑" else "↓") } ?: "--")
+            "${Units.tide(h)} ${if (rising) "↑" else "↓"}" } ?: "--")
         val trip = track.stats
         fields.set(DataField.TRIP_TIME, if (recording) Geo.fmtDuration((System.currentTimeMillis() - recStart()) / 3_600_000.0) else "--")
-        fields.set(DataField.TRIP_AVG, trip.avgMovingKn?.let { String.format(Locale.US, "%.1f", it) } ?: "--.-")
-        fields.set(DataField.TRIP_MAX, if (trip.maxKn > 0) String.format(Locale.US, "%.1f", trip.maxKn) else "--.-")
+        fields.set(DataField.TRIP_AVG, trip.avgMovingKn?.let { Units.speed(it) } ?: "--.-")
+        fields.set(DataField.TRIP_MAX, if (trip.maxKn > 0) Units.speed(trip.maxKn) else "--.-")
 
         val n = lastNav
         if (n != null && navigator.isActive) {
@@ -2647,7 +2671,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             fields.set(DataField.BRG, Geo.fmtBearing(n.bearing))
             fields.set(DataField.DTW, Geo.fmtNm(n.dtwNm))
             fields.set(DataField.XTE, Geo.fmtXte(n.xteNm))
-            fields.set(DataField.VMG, n.vmgKn?.let { String.format(Locale.US, "%.1f", it) } ?: "--.-")
+            fields.set(DataField.VMG, n.vmgKn?.let { Units.speed(it) } ?: "--.-")
             fields.set(DataField.TTG, n.ttgHours?.let { Geo.fmtDuration(it) } ?: "--")
             fields.set(DataField.ETA_WPT, n.etaWpt?.let { Geo.fmtClock(it) } ?: "--")
             fields.set(DataField.ETA_DEST, n.etaDest?.let { Geo.fmtClock(it) } ?: "--")
@@ -2657,7 +2681,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 DataField.TTG, DataField.ETA_WPT, DataField.ETA_DEST, DataField.REMAIN)) fields.set(f, f.placeholder)
         }
 
-        fields.set(DataField.DRIFT, d?.let { String.format(Locale.US, "%.1f", it.first) } ?: "--.-")
+        fields.set(DataField.DRIFT, d?.let { Units.speed(it.first) } ?: "--.-")
         fields.set(DataField.DRIFT_DIR, d?.takeIf { it.first >= 0.05 }?.let { Geo.fmtBearing(it.second) } ?: "---°")
         val nearest = visibleMarks().minByOrNull { Geo.distanceNm(pos, it.pos) }
         fields.set(DataField.MARK, nearest?.let {
@@ -2665,7 +2689,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             // Within GPS wobble the direction just spins: say it's here.
             "${it.name}\n" + if (nm * Geo.M_PER_NM < 10) "here" else "${Geo.fmtDist(nm)} ${Geo.fmtBearing(Geo.bearing(pos, it.pos))}"
         } ?: "--")
-        fields.set(DataField.ANCHOR, anchor?.let { "${(Geo.distanceNm(it, pos) * Geo.M_PER_NM).toInt()}" } ?: "off")
+        fields.set(DataField.ANCHOR, anchor?.let { Units.shortValue(Geo.distanceNm(it, pos) * Geo.M_PER_NM) } ?: "off")
     }
 
     /**
@@ -2826,7 +2850,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (r.land) return "land"
         if (d == null || d.second >= 2000) return depthOf(r)
         val h = tideNow(p)?.first ?: return "--"
-        return String.format(Locale.US, "%.1f–%.1f", maxOf(0.0, d.first + h), maxOf(0.0, d.second + h))
+        // Fathoms and feet as depthBand gives them; metres to one place, as the tide moves it by less than one.
+        val lo = maxOf(0.0, d.first + h); val hi = maxOf(0.0, d.second + h)
+        return if (Units.depth == Units.Depth.M) String.format(Locale.US, "%.1f–%.1f", lo, hi) else "${Units.depth(lo)}–${Units.depth(hi)}"
     }
 
     private var windTidePanelOpen = false
@@ -2917,16 +2943,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     val hrs = (0..hoursAhead).map { now + it * WindForecast.HOUR }
                     val windPts = hrs.map { t ->
                         val w = f.at(here.lat, here.lon, t)
-                        ForecastChartView.Point(t, w?.kn?.toFloat() ?: Float.NaN, w?.gustKn?.toFloat() ?: Float.NaN,
+                        val k = Units.wind.perKn
+                        ForecastChartView.Point(t, w?.kn?.let { it * k }?.toFloat() ?: Float.NaN, w?.gustKn?.let { it * k }?.toFloat() ?: Float.NaN,
                             w?.fromDeg?.toFloat() ?: Float.NaN)
                     }
                     if (windPts.any { it.main.isFinite() }) {
-                        rows.note("Wind (kn): colour is the mean speed, the dashed line gusts, arrows the way it blows. Tap or drag to pick a time.")
+                        rows.note("Wind (${Units.wind.unit}): colour is the mean speed, the dashed line gusts, arrows the way it blows. Tap or drag to pick a time.")
                         val ids = intArrayOf(R.color.wind_0, R.color.wind_1, R.color.wind_2, R.color.wind_3,
                             R.color.wind_4, R.color.wind_5, R.color.wind_6, R.color.wind_7)
                         val chart = ForecastChartView(this, look)
-                        chart.set(windPts, floatArrayOf(0f, 5f, 10f, 15f, 20f, 25f, 30f, 40f),
-                            IntArray(ids.size) { ContextCompat.getColor(this, ids[it]) }, "kn", 20f, 10f, 0, now)
+                        val k = Units.wind.perKn.toFloat()
+                        chart.set(windPts, WindView.BANDS_KN.map { it * k }.toFloatArray(),
+                            IntArray(ids.size) { ContextCompat.getColor(this, ids[it]) }, Units.wind.unit, 20f * k, niceStep(10.0 * k), 0, now)
                         chart.selected = pick ?: now
                         chart.onPick = { t -> pickTime(if (t <= now) null else t, false) }
                         charts += chart
@@ -2934,16 +2962,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     } else rows.note("The wind forecast doesn't reach here: download it for this area.")
                     val wavePts = hrs.map { t ->
                         val w = f.wavesAt(here.lat, here.lon, t)
-                        ForecastChartView.Point(t, w?.total?.toFloat() ?: Float.NaN, w?.swellM?.toFloat() ?: Float.NaN,
+                        val k = Units.height.perM
+                        ForecastChartView.Point(t, w?.total?.let { it * k }?.toFloat() ?: Float.NaN, w?.swellM?.let { it * k }?.toFloat() ?: Float.NaN,
                             w?.swellFrom?.toFloat() ?: Float.NaN)
                     }
                     if (wavePts.any { it.main.isFinite() }) {
-                        rows.note("Sea & swell (m): colour is the combined height, the dashed line the swell, arrows the way the swell runs.")
+                        rows.note("Sea & swell (${Units.height.unit}): colour is the combined height, the dashed line the swell, arrows the way the swell runs.")
                         val ids = intArrayOf(R.color.wave_0, R.color.wave_1, R.color.wave_2, R.color.wave_3,
                             R.color.wave_4, R.color.wave_5, R.color.wave_6, R.color.wave_7)
                         val chart = ForecastChartView(this, look)
-                        chart.set(wavePts, floatArrayOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f),
-                            IntArray(ids.size) { ContextCompat.getColor(this, ids[it]) }, "m", 2f, 1f, 1, now)
+                        val k = Units.height.perM.toFloat()
+                        chart.set(wavePts, WaveView.STOPS_M.map { it * k }.toFloatArray(),
+                            IntArray(ids.size) { ContextCompat.getColor(this, ids[it]) }, Units.height.unit, 2f * k, niceStep(1.0 * k), 1, now)
                         chart.selected = pick ?: now
                         chart.onPick = { t -> pickTime(if (t <= now) null else t, false) }
                         charts += chart
@@ -2964,7 +2994,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             rows.view(windLegend(dp))
             rows.view(waveLegend(dp))
             rows.note("Waves: colour is the combined height of sea and swell; arrows show which way the swell runs, " +
-                "with its height in metres. MFWAM 8 km model, generated using E.U. Copernicus Marine Service Information, " +
+                "with its height. MFWAM 8 km model, generated using E.U. Copernicus Marine Service Information, " +
                 "via Open-Meteo.com. Close to the coast and inside reefs it's only a guide: the model's cells are 8 km.")
 
             rows.section("Tide")
@@ -2974,11 +3004,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 rows.note("No tide prediction here: it covers the WA coast, within about 60 km of a model cell.")
             } else {
                 val (h, rising) = tideNow(here)!!
-                val km = Geo.distanceNm(here, LatLon(st.lat, st.lon)) * 1.852
+                val apart = Geo.distanceNm(here, LatLon(st.lat, st.lon))
                 rows.view(TextView(this).apply {
                     textSize = 14f; setTextColor(look.onSurface)
-                    text = String.format(Locale.US, "Now %+.2f m, %s", h, if (rising) "rising" else "falling") +
-                        " · near ${st.near}" + (if (km >= 1) String.format(Locale.US, " (model point %.0f km away)", km) else "")
+                    text = "Now ${Units.tide(h)} ${Units.height.unit}, ${if (rising) "rising" else "falling"}" +
+                        " · near ${st.near}" + (if (apart * 1.852 >= 1) " (model point ${Geo.fmtDist(apart)} away)" else "")
                 })
                 val chart = TideChartView(this, look)
                 val from = now - 6 * WindForecast.HOUR
@@ -2987,7 +3017,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val fmt = SimpleDateFormat("EEE HH:mm", Locale.getDefault())
                 val next = td.turns(st, now, now + 48 * WindForecast.HOUR)
                 rows.note(next.joinToString("\n") {
-                    (if (it.high) "High  " else "Low   ") + fmt.format(Date(it.time)) + String.format(Locale.US, "   %+.2f m", it.metres)
+                    (if (it.high) "High  " else "Low   ") + fmt.format(Date(it.time)) + "   ${Units.tide(it.metres)} ${Units.height.unit}"
                 })
                 rows.note("Heights are above mean sea level, the same level as the chart's depths, so the water is about " +
                     "chart depth + tide. A global model (EOT20, CC BY 4.0) worked out on this device: roughly ±0.1–0.2 m " +
@@ -2997,26 +3027,36 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }, onClose = { windTidePanelOpen = false })
     }
 
+    /** A round step near [v] (1, 2 or 5 times a power of ten) for a chart's grid in another unit. */
+    private fun niceStep(v: Double): Float {
+        val p = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(v)))
+        return (listOf(1.0, 2.0, 5.0, 10.0).minByOrNull { kotlin.math.abs(it * p - v) }!! * p).toFloat()
+    }
+
     /** The wave height colours. */
     private fun waveLegend(dp: Float): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         setPadding(0, (6 * dp).toInt(), 0, (2 * dp).toInt())
-        val stops = floatArrayOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f)
-        for ((i, l) in WaveView.KEY.withIndex()) addView(TextView(this@MainActivity).apply {
+        val stops = WaveView.STOPS_M
+        // In feet, whole numbers: 0, 2, 3, 5, 7, 10, 13, 20+.
+        val labels = if (Units.height == Units.Height.M) WaveView.KEY
+            else stops.mapIndexed { i, m -> Math.round(m * Units.height.perM).toString() + if (i == stops.size - 1) "+" else "" }
+        for ((i, l) in labels.withIndex()) addView(TextView(this@MainActivity).apply {
             text = l
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(ContextCompat.getColor(this@MainActivity, R.color.ui_surface))
             setBackgroundColor(waveView.colourFor(stops[i]))
         }, LinearLayout.LayoutParams(0, (20 * dp).toInt(), 1f))
-        addView(TextView(this@MainActivity).apply { text = " m"; textSize = 11f; setTextColor(look.muted) })
+        addView(TextView(this@MainActivity).apply { text = " ${Units.height.unit}"; textSize = 11f; setTextColor(look.muted) })
     }
 
     /** The wind colours and what speeds they mean. */
     private fun windLegend(dp: Float): View {
         val ids = intArrayOf(R.color.wind_0, R.color.wind_1, R.color.wind_2, R.color.wind_3,
             R.color.wind_4, R.color.wind_5, R.color.wind_6, R.color.wind_7)
-        val labels = listOf("0", "5", "10", "15", "20", "25", "30", "40+")
+        val labels = WindView.BANDS_KN.mapIndexed { i, kn ->
+            Units.wind(kn.toDouble()) + if (i == WindView.BANDS_KN.size - 1) "+" else "" }
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, (6 * dp).toInt(), 0, (2 * dp).toInt())
@@ -3031,7 +3071,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 setBackgroundColor(bg)
             }, LinearLayout.LayoutParams(0, (20 * dp).toInt(), 1f))
             addView(TextView(this@MainActivity).apply {
-                text = " kn"; textSize = 11f; setTextColor(look.muted)
+                text = " ${Units.wind.unit}"; textSize = 11f; setTextColor(look.muted)
             })
         }
     }
@@ -3123,7 +3163,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (dist > settings.anchorRadiusM) {
                 val now = System.currentTimeMillis()
                 if (now - lastAnchorBuzz > 5000) { buzz(); lastAnchorBuzz = now }
-                "⚓ ANCHOR DRAGGING\n${dist.toInt()} m from anchor" to look.info
+                "⚓ ANCHOR DRAGGING\n${Units.short(dist)} from anchor" to look.info
             } else null
         } else null
         val alert = anchorAlert ?: zoneAlert

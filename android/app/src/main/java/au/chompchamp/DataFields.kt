@@ -26,35 +26,40 @@ enum class AppMode(val key: String, val label: String) {
  * A piece of live data the user can show, hide and drag around the screen.
  * [defaultIn] = modes where it's shown until the user changes it.
  */
-enum class DataField(val key: String, val label: String, vararg val defaultIn: AppMode) {
-    SOG("sog", "SOG  kn", AppMode.CHART, AppMode.NAVIGATE),
+enum class DataField(val key: String, private val text: String, vararg val defaultIn: AppMode) {
+    SOG("sog", "SOG  {s}", AppMode.CHART, AppMode.NAVIGATE),
     SOG_KMH("sog_kmh", "SOG  km/h"),
     COG("cog", "COG  °T", AppMode.CHART),
     POSITION("pos", "POSITION"),
-    DEPTH("depth", "DEPTH  m (est.)", AppMode.CHART, AppMode.FISH),
+    DEPTH("depth", "DEPTH  {z} (est.)", AppMode.CHART, AppMode.FISH),
     WPT("wpt", "WAYPOINT", AppMode.NAVIGATE),
     BRG("brg", "BRG  °T", AppMode.NAVIGATE),
-    DTW("dtw", "DTW  nm", AppMode.NAVIGATE),
-    XTE("xte", "XTE  nm", AppMode.NAVIGATE),
-    VMG("vmg", "VMG  kn"),
+    DTW("dtw", "DTW  {d}", AppMode.NAVIGATE),
+    XTE("xte", "XTE  {d}", AppMode.NAVIGATE),
+    VMG("vmg", "VMG  {s}"),
     TTG("ttg", "TTG"),
     ETA_WPT("eta_wpt", "ETA WPT"),
     ETA_DEST("eta_dest", "ETA DEST", AppMode.NAVIGATE),
-    REMAIN("remain", "REMAIN  nm"),
-    DRIFT("drift", "DRIFT  kn", AppMode.FISH),
+    REMAIN("remain", "REMAIN  {d}"),
+    DRIFT("drift", "DRIFT  {s}", AppMode.FISH),
     DRIFT_DIR("drift_dir", "DRIFT  °T", AppMode.FISH),
     MARK("mark", "NEAREST MARK", AppMode.FISH),
-    ANCHOR("anchor", "ANCHOR  m"),
-    TRIP("trip", "TRIP  nm"),
+    ANCHOR("anchor", "ANCHOR  {h}"),
+    TRIP("trip", "TRIP  {d}"),
     TRIP_TIME("trip_time", "TRIP TIME"),
-    TRIP_AVG("trip_avg", "TRIP AVG  kn"),
-    TRIP_MAX("trip_max", "TRIP MAX  kn"),
+    TRIP_AVG("trip_avg", "TRIP AVG  {s}"),
+    TRIP_MAX("trip_max", "TRIP MAX  {s}"),
     TIME("time", "TIME"),
-    WIND("wind", "WIND  kn (forecast)"),
-    TIDE("tide", "TIDE  m (est.)"),
-    WAVES("waves", "SEA / SWELL  m"),
-    DEPTH_NOW("depth_now", "DEPTH NOW  m (est.)"),
+    WIND("wind", "WIND  {w} (forecast)"),
+    TIDE("tide", "TIDE  {h} (est.)"),
+    WAVES("waves", "SEA / SWELL  {h}"),
+    DEPTH_NOW("depth_now", "DEPTH NOW  {z} (est.)"),
     ;
+
+    /** Its label, with the units picked in Settings: "SOG  kn". */
+    val label: String
+        get() = text.replace("{s}", Units.speed.unit).replace("{w}", Units.wind.unit).replace("{d}", Units.distance.unit)
+            .replace("{z}", Units.depth.unit).replace("{h}", Units.height.unit)
 
     val placeholder: String
         get() = when (this) {
@@ -137,6 +142,11 @@ class DataFieldsOverlay(
     private fun k(field: DataField, what: String) = "f.${mode.key}.${field.key}.$what"
 
     // ---- Values ------------------------------------------------------------
+
+    /** After the units change: the labels carry them. */
+    fun relabel() {
+        for ((f, c) in cards) c.label.text = f.label
+    }
 
     fun set(field: DataField, text: String) {
         val v = cards[field]?.value ?: return

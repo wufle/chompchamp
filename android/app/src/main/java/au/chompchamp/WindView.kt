@@ -196,6 +196,8 @@ class WindView(ctx: Context) : View(ctx) {
     companion object {
         /** Speed bands in knots for the colours (wind_0 .. wind_7). */
         val BANDS = floatArrayOf(5f, 10f, 15f, 20f, 25f, 30f, 40f)
+        /** Where each colour starts, in knots (wind_0 .. wind_7): 0 and then [BANDS]. */
+        val BANDS_KN = floatArrayOf(0f) + BANDS
         fun bandOf(kn: Float): Int { var i = 0; while (i < BANDS.size && kn >= BANDS[i]) i++; return i }
     }
 }

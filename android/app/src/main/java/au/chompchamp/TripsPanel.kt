@@ -41,7 +41,7 @@ class TripsPanel(
     }
 
     private fun nm(v: Double) = Geo.fmtDist(v)
-    private fun kn(v: Double) = String.format(Locale.US, "%.1f kn", v)
+    private fun kn(v: Double) = Units.speedText(v)
     private fun dur(ms: Long) = Geo.fmtDuration(ms / 3_600_000.0)
     private fun clock(t: Long) = SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(t))
     private fun catches(n: Int) = "$n catch" + if (n == 1) "" else "es"

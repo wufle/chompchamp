@@ -382,9 +382,9 @@ class ChartReader(private val file: File) {
             }
             val dist = when {
                 near == null -> null
-                near <= 100 -> "within 100 m"
-                near >= 5000 -> "more than 2 km away"
-                else -> "up to $near m away"
+                near <= 100 -> "within ${Units.short(100.0)}"
+                near >= 5000 -> "more than ${Geo.fmtDist(2000 / Geo.M_PER_NM)} away"
+                else -> "up to ${Units.short(near.toDouble())} away"
             }
             return listOfNotNull(
                 "Source: ${src["src"] ?: "unknown"}",

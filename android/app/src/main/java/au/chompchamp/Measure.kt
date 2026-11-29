@@ -51,7 +51,7 @@ class Measure(
     fun summary(sogKn: Double?): String {
         val first = "${Geo.fmtBearing(bearing)}T · ${Geo.fmtDist(rangeNm)}"
         val time = sogKn?.takeIf { it >= 1 && fromBoat }?.let {
-            " · " + Geo.fmtDuration(rangeNm / it) + String.format(Locale.US, " at %.1f kn", it)
+            " · " + Geo.fmtDuration(rangeNm / it) + " at ${Units.speedText(it)}"
         }.orEmpty()
         val second = if (fromBoat) "From the boat · drag the ends"
         else "Back ${Geo.fmtBearing(bearing + 180)}T · drag the ends"

@@ -24,8 +24,8 @@ data class TrackPoint(val lat: Double, val lon: Double, val t: Long, val sog: Do
 
 /** Great-circle navigation maths. Distances in nautical miles, angles in degrees true. */
 object Geo {
-    /** An estimated depth with its unit: "12–15 m", but "land" or "--" as they are. */
-    fun depthText(d: String) = if (d.firstOrNull()?.let { it.isDigit() || it == '>' } == true) "$d m" else d
+    /** An estimated depth band (in metres, as the chart gives it) with its unit: "12–15 m", but "land" or "--" as they are. */
+    fun depthText(d: String) = Units.depthBandText(d)
 
     const val EARTH_NM = 3440.065
     const val M_PER_NM = 1852.0
@@ -87,15 +87,11 @@ object Geo {
 
     // ---- Formatting ----------------------------------------------------------
 
-    /** For data fields labelled "nm": no unit unless it's metres. Use [fmtDist] in sentences. */
-    fun fmtNm(nm: Double): String = when {
-        nm < 0.1 -> "${(nm * M_PER_NM).roundToInt()} m"
-        nm < 10 -> String.format(Locale.US, "%.2f", nm)
-        else -> String.format(Locale.US, "%.1f", nm)
-    }
+    /** For data fields labelled with the distance unit: no unit unless it's a short length. Use [fmtDist] in sentences. */
+    fun fmtNm(nm: Double): String = Units.dist(nm)
 
-    /** With its unit: "104 m" or "1.25 nm". */
-    fun fmtDist(nm: Double): String = fmtNm(nm) + if (nm < 0.1) "" else " nm"
+    /** With its unit: "104 m" or "1.25 nm" (or km, mi, ft: see [Units]). */
+    fun fmtDist(nm: Double): String = Units.distText(nm)
 
     /** "045°". Rounded first, so 359.7 is "000°", not "360°". */
     fun fmtBearing(d: Double) = String.format(Locale.US, "%03d°", ((d % 360 + 360) % 360).roundToInt() % 360)

@@ -165,7 +165,7 @@ class WaveView(ctx: Context) : View(ctx) {
             val vl = hypot(vec[0], vec[1]).takeIf { it > 0 } ?: continue
             val ux = vec[0] / vl; val uy = vec[1] / vl
             arrow(canvas, pt[0], pt[1], ux, uy, len)
-            canvas.drawText(String.format(Locale.US, "%.1f", m), pt[0] - uy * 0f, pt[1] + len * 0.5f + 12 * dp, label)
+            canvas.drawText(Units.height(m.toDouble()), pt[0] - uy * 0f, pt[1] + len * 0.5f + 12 * dp, label)
         }
     }
 
@@ -192,5 +192,7 @@ class WaveView(ctx: Context) : View(ctx) {
         private val CORNERS = listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1)
         /** Height stops for the colour key, in metres. */
         val KEY = listOf("0", "0.5", "1", "1.5", "2", "3", "4", "6+")
+        /** The heights in [KEY], in metres. */
+        val STOPS_M = floatArrayOf(0f, 0.5f, 1f, 1.5f, 2f, 3f, 4f, 6f)
     }
 }

@@ -20,8 +20,8 @@ import kotlin.math.sin
 
 /** Wind at a point: speed and gust in knots, the direction it blows FROM (°T), and east/north components in knots. */
 class WindAt(val kn: Double, val gustKn: Double?, val fromDeg: Double, val u: Double, val v: Double) {
-    fun text() = "${kn.roundToInt()} kn" + (gustKn?.let { " gusting ${it.roundToInt()}" } ?: "") + " from ${compass(fromDeg)}"
-    fun short() = "${kn.roundToInt()}" + (gustKn?.let { " G${it.roundToInt()}" } ?: "") + " ${compass(fromDeg)}"
+    fun text() = Units.windText(kn) + (gustKn?.let { " gusting ${Units.wind(it)}" } ?: "") + " from ${compass(fromDeg)}"
+    fun short() = Units.wind(kn) + (gustKn?.let { " G${Units.wind(it)}" } ?: "") + " ${compass(fromDeg)}"
 
     companion object {
         private val POINTS = arrayOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
@@ -35,11 +35,11 @@ class WavesAt(
     val swellM: Double?, val swellS: Double?, val swellFrom: Double?,
 ) {
     private fun part(m: Double?, sec: Double?, from: Double?) = if (m == null) null else
-        String.format(java.util.Locale.US, "%.1f m", m) + (sec?.let { " ${it.roundToInt()} s" } ?: "") +
+        Units.heightText(m) + (sec?.let { " ${it.roundToInt()} s" } ?: "") +
             (from?.let { " from ${WindAt.compass(it)}" } ?: "")
     fun text() = listOfNotNull(part(swellM, swellS, swellFrom)?.let { "Swell $it" }, part(seaM, seaS, seaFrom)?.let { "Sea $it" },
-        String.format(java.util.Locale.US, "Combined %.1f m", total)).joinToString(" · ")
-    fun short() = String.format(java.util.Locale.US, "%.1f / %.1f", seaM ?: 0.0, swellM ?: 0.0)
+        "Combined ${Units.heightText(total)}").joinToString(" · ")
+    fun short() = "${Units.height(seaM ?: 0.0)} / ${Units.height(swellM ?: 0.0)}"
 }
 
 /** Waves on the same grid and hours as the wind: [hour][row][col], NaN over land or with no data. */

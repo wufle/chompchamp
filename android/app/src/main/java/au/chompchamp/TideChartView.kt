@@ -53,8 +53,9 @@ class TideChartView(ctx: Context, private val look: Appearance) : View(ctx) {
         // Mean sea level and a scale.
         c.drawLine(left, y(0.0), right, y(0.0), grid)
         c.drawText("MSL", 2 * dp, y(0.0) + 3 * dp, text)
-        c.drawText(String.format(Locale.US, "%+.1f", span), 2 * dp, top + 4 * dp, text)
-        c.drawText(String.format(Locale.US, "%+.1f", -span), 2 * dp, bottom, text)
+        val hp = Units.height.perM
+        c.drawText(String.format(Locale.US, "%+.1f", span * hp), 2 * dp, top + 4 * dp, text)
+        c.drawText(String.format(Locale.US, "%+.1f", -span * hp), 2 * dp, bottom, text)
         // Midnights and every 6 hours.
         val cal = Calendar.getInstance().apply { timeInMillis = from; set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
         while (cal.timeInMillis < to) {

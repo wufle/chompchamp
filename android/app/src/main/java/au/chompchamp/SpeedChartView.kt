@@ -43,7 +43,9 @@ class SpeedChartView(ctx: Context, private val look: Appearance) : View(ctx) {
         t0 = points[order.first()].t
         t1 = points[order.last()].t
         if (t1 <= t0) return false
-        top = max(5.0, ceil((speeds.mapNotNull { it }.maxOrNull() ?: 0.0) / 5.0) * 5.0)
+        // A round top in the speed unit picked (kept in knots, like the speeds).
+        val k = Units.speed.perKn
+        top = max(5.0, ceil((speeds.mapNotNull { it }.maxOrNull() ?: 0.0) * k / 5.0) * 5.0) / k
         invalidate()
         return true
     }
@@ -60,11 +62,11 @@ class SpeedChartView(ctx: Context, private val look: Appearance) : View(ctx) {
         text.textAlign = Paint.Align.RIGHT
         for (kn in listOf(0.0, top / 2, top)) {
             c.drawLine(left, y(kn), right, y(kn), grid)
-            c.drawText(Catch.trim(kn), left - 4 * dp, y(kn) + 3.5f * dp, text)
+            c.drawText(Catch.trim(Math.round(kn * Units.speed.perKn * 10) / 10.0), left - 4 * dp, y(kn) + 3.5f * dp, text)
         }
         // The unit goes with the speed scale, just under its top line; next to a time it read "17:39 kn".
         text.textAlign = Paint.Align.LEFT
-        c.drawText("kn", left + 4 * dp, y(top) + 13 * dp, text)
+        c.drawText(Units.speed.unit, left + 4 * dp, y(top) + 13 * dp, text)
         val base = height - 3 * dp
         c.drawText(Geo.fmtClock(t0), left, base, text)
         text.textAlign = Paint.Align.RIGHT

@@ -13,24 +13,30 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import java.util.Locale
 
 /** User-tunable behaviour. Each option is a fixed list of choices to keep the UI simple. */
 class Settings(private val prefs: SharedPreferences) {
 
+    /** A setting: [values] as stored (in kn, nm, m), each shown by [label] (in the units picked, for those that have one). */
     private class Option(
         val key: String,
         val title: String,
         val values: List<Float>,
-        val labels: List<String>,
         val default: Float,
-    )
+        val label: (Float) -> String,
+    ) {
+        constructor(key: String, title: String, values: List<Float>, labels: List<String>, default: Float) :
+            this(key, title, values, default, { v -> labels.getOrElse(values.indexOf(v)) { v.toString() } })
+    }
+
+    private fun unitOption(key: String, title: String, labels: List<String>) =
+        Option(key, title, labels.indices.map { it.toFloat() }, labels, 0f)
 
     private val options = listOf(
         Option("arrival_nm", "Waypoint arrival radius",
-            listOf(0.02f, 0.05f, 0.1f, 0.2f, 0.5f), listOf("37 m", "93 m (0.05 nm)", "0.1 nm", "0.2 nm", "0.5 nm"), 0.05f),
+            listOf(0.02f, 0.05f, 0.1f, 0.2f, 0.5f), 0.05f) { Units.distChoice(it.toDouble()) },
         Option("plan_kn", "Planning speed (route ETA)",
-            listOf(5f, 8f, 10f, 15f, 20f, 25f, 30f), listOf("5 kn", "8 kn", "10 kn", "15 kn", "20 kn", "25 kn", "30 kn"), 15f),
+            listOf(5f, 8f, 10f, 15f, 20f, 25f, 30f), 15f) { Units.speedWhole(it.toDouble()) },
         Option("course_up", "Map orientation while navigating / fishing",
             listOf(0f, 1f), listOf("North up", "Course up"), 0f),
         Option("drift_window", "Drift averaging window",
@@ -40,14 +46,15 @@ class Settings(private val prefs: SharedPreferences) {
         Option("fish_zoom", "Fish mode zoom",
             listOf(14f, 15f, 16f, 17f), listOf("Wide", "Medium", "Close", "Very close"), 16f),
         Option("anchor_m", "Anchor alarm radius",
-            listOf(20f, 30f, 50f, 75f, 100f, 150f), listOf("20 m", "30 m", "50 m", "75 m", "100 m", "150 m"), 50f),
+            listOf(20f, 30f, 50f, 75f, 100f, 150f), 50f) { Units.short(it.toDouble()) },
         Option("track_window", "Track history shown",
             listOf(1f, 2f, 5f, 10f, 15f, 30f, 60f, 120f, 240f, 480f, 720f, -1f),
             listOf("1 min", "2 min", "5 min", "10 min", "15 min", "30 min",
                 "1 hour", "2 hours", "4 hours", "8 hours", "12 hours", "Entire trip"), -1f),
         Option("track_spacing", "Track point spacing",
-            listOf(5f, 10f, 25f, 50f, 100f),
-            listOf("5 m (most detail)", "10 m", "25 m", "50 m", "100 m (longest history)"), 10f),
+            listOf(5f, 10f, 25f, 50f, 100f), 10f) { v ->
+                Units.short(v.toDouble()) + when (v) { 5f -> " (most detail)"; 100f -> " (longest history)"; else -> "" }
+            },
         Option("trip_start", "Start recording a trip",
             listOf(1f, 0f), listOf("When I start a route or mark a catch", "Only when I tap Record"), 1f),
         Option("trip_split", "Finish a trip by itself after a break of",
@@ -59,7 +66,12 @@ class Settings(private val prefs: SharedPreferences) {
         Option("update_days", "Check GitHub for app and chart updates",
             listOf(0f, 7f, 1f), listOf("Only when I ask", "Weekly", "Daily"), 0f),
         Option("safety_m", "Safety depth (route check)",
-            listOf(2f, 3f, 5f, 10f, 20f), listOf("2 m", "3 m", "5 m", "10 m", "20 m"), 5f),
+            listOf(2f, 3f, 5f, 10f, 20f), 5f) { Units.depthText(it.toDouble()) },
+        unitOption("u_speed", "Boat speed", Units.Speed.entries.map { it.label }),
+        unitOption("u_wind", "Wind speed", Units.Speed.entries.map { it.label }),
+        unitOption("u_dist", "Distance", Units.Distance.entries.map { it.label }),
+        unitOption("u_depth", "Depth", Units.Depth.entries.map { it.label }),
+        unitOption("u_height", "Waves, tide and short lengths", Units.Height.entries.map { it.label }),
     )
 
     private fun get(key: String) = prefs.getFloat("set_$key", options.first { it.key == key }.default)
@@ -84,8 +96,18 @@ class Settings(private val prefs: SharedPreferences) {
     /** 0 = only from the menu. */
     val updateCheckDays get() = get("update_days").toInt()
 
+    /** Puts the units picked into [Units]. Call at start and after a change. */
+    fun applyUnits() {
+        Units.speed = Units.speedOf(get("u_speed").toInt())
+        Units.wind = Units.speedOf(get("u_wind").toInt())
+        Units.distance = Units.distanceOf(get("u_dist").toInt())
+        Units.depth = Units.depthOf(get("u_depth").toInt())
+        Units.height = Units.heightOf(get("u_height").toInt())
+    }
+
     /** Option keys grouped under headings on the settings page. */
     private val sections = listOf(
+        "Units" to listOf("u_speed", "u_wind", "u_dist", "u_depth", "u_height"),
         "Navigation" to listOf("arrival_nm", "plan_kn", "course_up", "safety_m"),
         "Fishing" to listOf("fish_zoom", "drift_window", "drift_project", "anchor_m"),
         "Trips and track" to listOf("trip_start", "background", "trip_split", "track_window", "track_spacing"),
@@ -93,9 +115,9 @@ class Settings(private val prefs: SharedPreferences) {
         "Updates" to listOf("update_days"),
     )
 
-    private fun valueLabel(o: Option): String {
-        val v = get(o.key)
-        return o.labels.getOrNull(o.values.indexOf(v)) ?: String.format(Locale.US, "%.2f", v)
+    /** Units show just their symbol in the row ("kn"); the list to pick from has the full names. */
+    private fun valueLabel(o: Option): String = o.label(get(o.key)).let {
+        if (o.key.startsWith("u_")) it.substringAfter("(").removeSuffix(")") else it
     }
 
     /**
@@ -114,6 +136,7 @@ class Settings(private val prefs: SharedPreferences) {
             orientation = LinearLayout.VERTICAL
             setPadding(px(20), px(4), px(16), px(8))
         }
+        val shown = mutableListOf<Pair<Option, TextView>>()
         for ((heading, keys) in sections) {
             list.addView(TextView(ctx).apply {
                 text = heading.uppercase()
@@ -155,8 +178,10 @@ class Settings(private val prefs: SharedPreferences) {
                     }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                     addView(value, LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                    setOnClickListener { pick(ctx, o) { value.text = valueLabel(o); onChanged() } }
+                    // A unit changes how the other settings read too, so every value is shown again.
+                    setOnClickListener { pick(ctx, o) { applyUnits(); shown.forEach { (so, sv) -> sv.text = valueLabel(so) }; onChanged() } }
                 }
+                shown += o to value
                 list.addView(row)
             }
         }
@@ -171,7 +196,7 @@ class Settings(private val prefs: SharedPreferences) {
         val current = o.values.indexOf(get(o.key))
         MaterialAlertDialogBuilder(ctx)
             .setTitle(o.title)
-            .setSingleChoiceItems(o.labels.toTypedArray(), current) { d, which ->
+            .setSingleChoiceItems(o.values.map { o.label(it) }.toTypedArray(), current) { d, which ->
                 prefs.edit().putFloat("set_${o.key}", o.values[which]).apply()
                 d.dismiss()
                 onPicked()

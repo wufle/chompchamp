@@ -50,19 +50,25 @@ class ScaleBarView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
         recompute()
     }
 
+    /** After the units change. */
+    fun refresh() = recompute()
+
     private fun recompute() {
         if (metresPerPx <= 0) return
         val room = maxBarPx * metresPerPx
         val metres: Double
         val newLabel: String
-        if (room >= NM[0] * Geo.M_PER_NM) {
-            val nm = NM.last { it * Geo.M_PER_NM <= room }
-            metres = nm * Geo.M_PER_NM
-            newLabel = (if (nm < 1) nm.toString() else nm.roundToInt().toString()) + " nm"
+        // A round number of the distance unit, or of metres or feet below a tenth of it.
+        val longM = Geo.M_PER_NM / Units.distance.perNm
+        val shortM = 1 / Units.height.perM
+        if (room >= LONG[0] * longM) {
+            val n = LONG.last { it * longM <= room }
+            metres = n * longM
+            newLabel = (if (n < 1) n.toString() else n.roundToInt().toString()) + " " + Units.distance.unit
         } else {
-            val m = METRES.lastOrNull { it <= room } ?: METRES[0]
-            metres = m.toDouble()
-            newLabel = "$m m"
+            val n = SHORT.lastOrNull { it * shortM <= room } ?: SHORT[0]
+            metres = n * shortM
+            newLabel = "$n ${Units.height.unit}"
         }
         val px = (metres / metresPerPx).toFloat()
         if (px == barPx && newLabel == label) return
@@ -111,7 +117,7 @@ class ScaleBarView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet? 
     }
 
     private companion object {
-        val NM = listOf(0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0)
-        val METRES = listOf(1, 2, 5, 10, 20, 50, 100)
+        val LONG = listOf(0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0)
+        val SHORT = listOf(1, 2, 5, 10, 20, 50, 100, 200, 500)
     }
 }
