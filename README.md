@@ -89,8 +89,9 @@ Also in the ☰ menu:
 | <sub>ECMWF 9 km</sub> | <sub>Height and swell direction</sub> | <sub>Worked out offline</sub> |
 
 **Make it yours:** data fields per mode (drag, resize, group), every layer on/off with its own opacity, button and panel
-size and transparency, and your boat: tinny, yacht, kayak, rubber duck, pirate ship and more. **Data:** snapshots,
-backup files and GPX import/export.
+size and transparency, and your boat: tinny, yacht, kayak, rubber duck, pirate ship and more. **Units** (Settings): boat
+and wind speed in kn, km/h, mph or m/s, distance in nm, km or miles, depth in metres, feet or fathoms, and waves and tide
+in metres or feet. **Data:** snapshots, backup files and GPX import/export.
 
 | Layers | Display |
 |:---:|:---:|
