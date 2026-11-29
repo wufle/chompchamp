@@ -12,6 +12,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.text.InputType
@@ -196,12 +197,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private val requestLocation =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            askingLocation = false
             if (grants.values.any { it }) {
                 map?.style?.let { startLocation(it) }
             } else {
                 Toast.makeText(this, R.string.location_needed, Toast.LENGTH_LONG).show()
             }
+            offerChartIfNone()
         }
+    private var askingLocation = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1473,6 +1477,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             override val reliefFile get() = this@MainActivity.reliefFile
             override fun importDownloaded(f: File, onDone: (Boolean) -> Unit) =
                 importChartFile(Uri.fromFile(f)) { ok -> f.delete(); onDone(ok) }
+            override fun where() = lastPos() ?: lastKnownPos()
+            override fun importFile() = openChartPicker()
         })
 
     // =========================================================================
@@ -2210,7 +2216,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun loadStyle() {
         val m = map ?: return
         val json = if (!charts.isEmpty()) buildStyleJson() else {
-            Toast.makeText(this, R.string.no_chart, Toast.LENGTH_LONG).show()
+            // At start the "Get a chart" offer says so instead.
+            if (!chartOfferDue) Toast.makeText(this, R.string.no_chart, Toast.LENGTH_LONG).show()
             EMPTY_STYLE
         }
         m.setStyle(Style.Builder().fromJson(json)) { style ->
@@ -2223,7 +2230,41 @@ class MainActivity : AppCompatActivity(), LocationListener {
             refreshOverlays()
             tripLog.trip(shownTrip)?.let { showTripOnMap(it, tripLog.points(it.id), zoom = false) }
             startLocation(style)
+            offerChartIfNone()
         }
+    }
+
+    // ---- No chart yet: offer the one for where you are ---------------------------------
+
+    /** Once per start, while no chart is installed. */
+    private var chartOfferDue = true
+    private var chartOfferWaitUntil = 0L
+
+    /**
+     * No chart installed: offer to download the chart section for where the user is, with the others as options.
+     * Waits for the location permission answer and, if Android knows no position yet, up to a few seconds for a fix.
+     */
+    private fun offerChartIfNone() {
+        if (!chartOfferDue || !started || map?.style == null) return
+        if (!charts.isEmpty() || updater.downloadingChart()) { chartOfferDue = false; return }
+        ticker.removeCallbacks(chartOfferLater)
+        val now = SystemClock.elapsedRealtime()
+        if (chartOfferWaitUntil == 0L) chartOfferWaitUntil = now + CHART_OFFER_WAIT_MS
+        val waiting = askingLocation || (hasLocationPermission() && lastPos() == null && lastKnownPos() == null &&
+            now < chartOfferWaitUntil)
+        if (waiting) { ticker.postDelayed(chartOfferLater, 1000); return }
+        chartOfferDue = false
+        updater.offerCharts(auto = true)
+    }
+    private val chartOfferLater = Runnable { offerChartIfNone() }
+
+    /** Android's last known position from any provider, the newest, if allowed and known. */
+    @SuppressLint("MissingPermission")
+    private fun lastKnownPos(): LatLon? {
+        if (!hasLocationPermission()) return null
+        val lm = getSystemService(LocationManager::class.java) ?: return null
+        return runCatching { lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time } }
+            .getOrNull()?.let { LatLon(it.latitude, it.longitude) }
     }
 
     private fun buildStyleJson(): String {
@@ -2289,6 +2330,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun showChartManager() {
         val items = mutableListOf<Pair<String, () -> Unit>>()
         items += "Save an area for offline use…" to { offlinePanel.show() }
+        items += "Download charts…" to { updater.offerCharts() }
         items += "Check for updates…" to { updater.checkNow() }
         items += "Import chart or relief file…" to { openChartPicker() }
         for (sec in charts.sections()) {
@@ -2383,6 +2425,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
      */
     private fun importChartFile(uri: Uri, then: ((Boolean) -> Unit)? = null) {
         Toast.makeText(this, R.string.importing, Toast.LENGTH_SHORT).show()
+        val first = charts.isEmpty()
         io.execute {
             val result = runCatching {
                 reliefFile.parentFile?.mkdirs()
@@ -2415,6 +2458,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     locationActive = false
                     loadStyle()
+                    // The first chart: show where the user is, if it's on it (the map starts at Perth).
+                    val p = lastPos() ?: lastKnownPos()
+                    if (first && p != null && charts.sections().any { (ChartSet.distanceKm(it.id, p.lat, p.lon) ?: 1e9) < ChartSet.NEAR_KM }) {
+                        map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(p.lat, p.lon), 10.0), 1200)
+                    }
                 }.onFailure {
                     Toast.makeText(this, getString(R.string.import_failed, it.message), Toast.LENGTH_LONG).show()
                 }
@@ -2437,6 +2485,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun startLocation(style: Style) {
         val m = map ?: return
         if (!hasLocationPermission()) {
+            askingLocation = true
             requestLocation.launch(
                 arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
             )
@@ -3111,6 +3160,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateWind()
         updateModeLabel()
         ticker.post(tick)
+        offerChartIfNone()
         if (!updateChecked) {
             updateChecked = true
             updater.checkIfDue(settings.updateCheckDays) { message, open ->
@@ -3132,6 +3182,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         windView.running = false
         updater.stopPolling()
         ticker.removeCallbacks(tick)
+        ticker.removeCallbacks(chartOfferLater)
         updateRecordButton()   // stops the light's animation while off screen
         mapView.onStop()
         val pts = ArrayList(track.points)
@@ -3158,6 +3209,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         private const val WIND_PANEL = "Wind, waves & tide"
         /** Zooming to fit a trip, route or area stops here (about 1:2000), however small it is. */
         private const val MAX_FIT_ZOOM = 16.0
+        /** How long the "Get a chart" offer waits for a first position before offering without one. */
+        private const val CHART_OFFER_WAIT_MS = 8_000L
         private const val RELIEF_ONLINE =
             "https://public-services.slip.wa.gov.au/public/rest/services/Landgate_Public_Maps/WA_Bathymetry/MapServer/export" +
                 "?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:2&f=image"

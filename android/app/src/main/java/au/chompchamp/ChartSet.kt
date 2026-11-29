@@ -1,6 +1,8 @@
 package au.chompchamp
 
 import java.io.File
+import kotlin.math.cos
+import kotlin.math.hypot
 
 /**
  * The chart sections installed in [dir], one file each: "<section>.pmtiles" (wa-south, wa-north; wa.pmtiles is the
@@ -75,5 +77,30 @@ class ChartSet(private val dir: File) {
         )
 
         fun title(id: String) = TITLES[id] ?: id
+
+        /** Each section's box (west, south, east, north), as in pipeline/scripts/sections.py. Same as the planner's. */
+        private val BOUNDS = mapOf(
+            "wa-north" to doubleArrayOf(112.0, -27.0, 129.0, -13.0),
+            "wa-south" to doubleArrayOf(112.0, -36.0, 129.0, -27.0),
+        )
+
+        /** Roughly how far [lat], [lon] is from section [id]'s box in km (0 inside); null for a section not known here. */
+        fun distanceKm(id: String, lat: Double, lon: Double): Double? {
+            val (w, s, e, n) = BOUNDS[id]?.toList() ?: return null
+            val dLat = maxOf(s - lat, 0.0, lat - n)
+            val dLon = maxOf(w - lon, 0.0, lon - e) * cos(Math.toRadians(lat))
+            return 111.2 * hypot(dLat, dLon)
+        }
+
+        /**
+         * The section of [offered] for a place: the one it lies in, or the nearest within [NEAR_KM] (a boat well
+         * offshore, or just over a border); on a line between two, the first. Null when none is near.
+         */
+        fun sectionFor(lat: Double, lon: Double, offered: Collection<String>): String? =
+            offered.mapNotNull { id -> distanceKm(id, lat, lon)?.let { id to it } }
+                .filter { it.second <= NEAR_KM }
+                .minByOrNull { it.second }?.first
+
+        const val NEAR_KM = 300.0
     }
 }

@@ -7,6 +7,10 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
@@ -35,6 +39,10 @@ class Updater(
         val reliefFile: File
         /** Import a downloaded .pmtiles file (it works out chart or relief), then delete it. */
         fun importDownloaded(f: File, onDone: (Boolean) -> Unit)
+        /** Where the user is (last fix or Android's last known position), if known: picks the chart to offer. */
+        fun where(): LatLon?
+        /** Let the user pick a .pmtiles file they already have. */
+        fun importFile()
     }
 
     data class Asset(val id: Long, val name: String, val size: Long, val url: String)
@@ -112,14 +120,24 @@ class Updater(
     private fun installed(a: Asset) = host.charts.file(section(a)).exists()
     /**
      * Tick a chart section to download? If installed: when it differs. If not: only for someone with no chart, or
-     * with only charts this release replaces (the older single "wa" chart, which its sections take over).
+     * with only charts this release replaces (the older single "wa" chart, which its sections take over). With no
+     * chart, only the section for where they are, when that's known.
      */
-    private fun chartWanted(r: Release, a: Asset): Boolean {
+    private fun chartWanted(r: Release, a: Asset, here: String? = hereSection(r)): Boolean {
         val id = section(a)
         if (installed(a)) return !hasFile(a, host.charts.file(id))
         val offered = r.charts.map { section(it) }.toSet()
-        return host.charts.sections().all { it.id !in offered && ChartSet.clash(it.id, id) }
+        val installed = host.charts.sections()
+        // Replacing the older single chart: all of its sections, so no part of the map goes blank.
+        if (installed.isNotEmpty()) return installed.all { it.id !in offered && ChartSet.clash(it.id, id) }
+        return here == null || here == id
     }
+    /** The section of [r] for where the user is, if known and near one. */
+    private fun hereSection(r: Release): String? =
+        host.where()?.let { p -> ChartSet.sectionFor(p.lat, p.lon, r.charts.map { section(it) }) }
+
+    /** A chart section is downloading (or downloaded and waiting to be imported). */
+    fun downloadingChart() = pendingKinds().any { it.key.startsWith("chart:") }
     /** For the automatic check: a chart that's installed has changed, or sections replace the chart that's installed. */
     private fun chartUpdate(r: Release) = !host.charts.isEmpty() && r.charts.any { chartWanted(r, it) }
 
@@ -230,14 +248,110 @@ class Updater(
             .setTitle("Download")
             .setMultiChoiceItems(options.map { it.first.third }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
             .setPositiveButton("Download") { _, _ ->
-                val chosen = options.filterIndexed { i, _ -> checked[i] }.map { it.first }
-                if (chosen.isEmpty()) return@setPositiveButton
-                chosen.forEach { (kind, asset, _) -> enqueue(kind, asset) }
-                Toast.makeText(activity, "Downloading. Progress is in the notifications; keep ChompChamp open " +
-                    "or come back to it when it's done.", Toast.LENGTH_LONG).show()
-                startPolling()
+                download(options.filterIndexed { i, _ -> checked[i] }.map { it.first.first to it.first.second })
             }
             .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun download(chosen: List<Pair<Kind, Asset>>) {
+        if (chosen.isEmpty()) return
+        chosen.forEach { (kind, asset) -> enqueue(kind, asset) }
+        Toast.makeText(activity, "Downloading. Progress is in the notifications; keep ChompChamp open " +
+            "or come back to it when it's done.", Toast.LENGTH_LONG).show()
+        startPolling()
+    }
+
+    // ---- Getting a chart ------------------------------------------------------------------
+
+    /**
+     * Offer the chart sections of the latest release that aren't installed (or have changed), with the one for
+     * where the user is ticked. [auto]: at start with no chart; then a failed check says how else to get one.
+     */
+    fun offerCharts(auto: Boolean = false) {
+        if (!auto) Toast.makeText(activity, "Looking for charts…", Toast.LENGTH_SHORT).show()
+        io.execute {
+            val r = runCatching { fetchLatest() }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                r.onSuccess { offer(it, auto) }.onFailure { e ->
+                    if (!auto) {
+                        Toast.makeText(activity, "Couldn't reach GitHub: ${e.message ?: "no connection"}", Toast.LENGTH_LONG).show()
+                        return@onFailure
+                    }
+                    MaterialAlertDialogBuilder(activity)
+                        .setTitle("Get a chart")
+                        .setMessage("No chart is installed yet, and ChompChamp couldn't reach GitHub to download one " +
+                            "(${e.message ?: "no connection"}).\n\nConnect to the internet and try again, or import a " +
+                            ".pmtiles chart file you already have. Once imported, the chart works offline.")
+                        .setPositiveButton("Try again") { _, _ -> offerCharts(auto = true) }
+                        .setNeutralButton("Import file…") { _, _ -> host.importFile() }
+                        .setNegativeButton("Not now", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    private fun offer(r: Release, auto: Boolean) {
+        val none = host.charts.isEmpty()
+        val here = hereSection(r)
+        val known = host.where() != null
+        // Installed and the same: nothing to offer. The section for where you are first.
+        val charts = r.charts.filter { !(installed(it) && hasFile(it, host.charts.file(section(it)))) }
+            .sortedBy { if (section(it) == here) 0 else 1 }
+        if (charts.isEmpty()) {
+            if (!auto) Toast.makeText(activity, if (r.charts.isEmpty()) "This release has no charts"
+                else "Every chart section is installed and up to date", Toast.LENGTH_LONG).show()
+            return
+        }
+        val rows = charts.map { a ->
+            val id = section(a)
+            val what = when {
+                installed(a) -> " · a newer chart"
+                id == here -> " · where you are"
+                else -> ""
+            }
+            Triple(Kind.chart(a), a, "${ChartSet.title(id)}\n${mb(a.size)}$what") to chartWanted(r, a, here)
+        } + listOfNotNull(r.relief?.takeIf { !host.reliefFile.exists() }?.let {
+            Triple(Kind.RELIEF, it, "Reef relief pack, for offline use (optional)\n${mb(it.size)}") to false
+        })
+        val message = when {
+            none && here != null -> "No chart is installed. The chart for where you are is ticked; tick any others " +
+                "you want."
+            none && known -> "No chart is installed, and there isn't one for where you are yet. Untick any " +
+                "sections you don't need."
+            none -> "No chart is installed, and ChompChamp can't tell where you are yet. Untick any sections you " +
+                "don't need."
+            else -> "Tick the chart sections to download."
+        } + " They download in the background, then work offline."
+
+        val dp = activity.resources.displayMetrics.density
+        val pad = (24 * dp).toInt()
+        val boxes = rows.map { (row, on) ->
+            CheckBox(activity).apply {
+                text = row.third
+                isChecked = on
+                setPadding(paddingLeft + (8 * dp).toInt(), (6 * dp).toInt(), paddingRight, (6 * dp).toInt())
+            }
+        }
+        val body = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * dp).toInt(), pad, 0)
+            addView(TextView(activity).apply {
+                text = message
+                setPadding(0, 0, 0, (12 * dp).toInt())
+            })
+            boxes.forEach { addView(it) }
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(if (none) "Get a chart" else "Download charts")
+            .setView(ScrollView(activity).apply { addView(body) })
+            .setPositiveButton("Download") { _, _ ->
+                download(rows.filterIndexed { i, _ -> boxes[i].isChecked }.map { it.first.first to it.first.second })
+            }
+            .setNeutralButton("Import file…") { _, _ -> host.importFile() }
+            .setNegativeButton("Not now", null)
             .show()
     }
 

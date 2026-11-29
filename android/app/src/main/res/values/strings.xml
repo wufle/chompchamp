@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">ChompChamp</string>
-    <string name="no_chart">No chart loaded. Tap ☰ → Charts, offline areas &amp; updates → Check for updates to get one (wa-south, wa-north).</string>
+    <string name="no_chart">No chart installed. Tap ☰ → Charts, offline areas &amp; updates → Download charts… to get one.</string>
     <string name="opening_picker">Opening file picker…</string>
     <string name="importing">Importing chart…</string>
     <string name="import_done">Chart imported</string>
