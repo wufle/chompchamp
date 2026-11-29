@@ -232,6 +232,10 @@ canvas.chart { width: 100%; display: block; margin: 6px 0; touch-action: pan-y; 
   padding: 28px; text-align: center; display: flex; flex-direction: column; gap: 12px; align-items: center; box-shadow: 0 8px 30px #0006; }
 #welcome img { border-radius: 50%; }
 #welcome a { color: var(--accent); }
+#welcome-get { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+#welcome a.wget { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border: 1px solid var(--outline); border-radius: 14px; text-decoration: none; text-align: left; }
+#welcome a.wget:first-child { border-color: var(--accent); }
+#welcome a.wget .small { color: var(--muted); }
 #welcome-phone { display: none; }
 body.touch #welcome-phone { display: block; } body.touch #welcome-desk { display: none; }
 body.drop::after { content: "Drop the file to open it"; position: fixed; inset: 12px; border: 3px dashed var(--accent); border-radius: 20px; background: #101C2BB0;

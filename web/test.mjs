@@ -311,4 +311,21 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   set.remove('wa-north');
   assert.equal((await set.at({ lat: -26.995, lon: 113.5 })).depth, null);
 }
+
+// The chart for where you are, the same places as ChartSetTest.kt
+{
+  const both = ['wa-north', 'wa-south'];
+  assert.equal(C.sectionFor(-32.0533, 115.7491, both), 'wa-south');   // Fremantle
+  assert.equal(C.sectionFor(-17.96, 122.24, both), 'wa-north');       // Broome
+  assert.equal(C.sectionFor(-25.9, 113.5, both), 'wa-north');         // Shark Bay
+  assert.equal(C.sectionFor(-28.77, 114.61, both), 'wa-south');       // Geraldton
+  assert.equal(C.sectionFor(-35.2, 111.0, both), 'wa-south');         // offshore, west of the box
+  assert.equal(C.sectionFor(-32.0, 131.0, both), 'wa-south');         // just over the SA border
+  assert.equal(C.sectionFor(-33.87, 151.21, both), null);             // Sydney
+  assert.equal(C.sectionFor(-34.93, 138.6, both), null);              // Adelaide
+  assert.equal(C.sectionFor(-25.9, 113.5, ['wa-north']), 'wa-north');
+  assert.equal(C.sectionFor(-32.0533, 115.7491, ['wa-north']), null);
+  assert.equal(C.sectionFor(-32.0533, 115.7491, ['wa']), null);
+}
+
 console.log('planner tests passed');

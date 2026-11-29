@@ -95,6 +95,7 @@
     }
     if (gps.follow || first) moveToBoat(first ? Math.max(map.getZoom(), gps.followZoom || 12) : map.getZoom(), first ? 800 : 500);
     if (first) gps.followZoom = null;
+    if (first && !hasChart()) fillWelcome();   // the chart for where you are
     lookUpHere(p);
     drawBoat(); drawNav(); updateFields(); updateBanner();
     if (state.mode === 'nav' || state.mode === 'fish' || measure) refreshModePanel();

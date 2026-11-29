@@ -164,7 +164,34 @@
       (replaced.length ? `. It replaces ${replaced.map((o) => o === 'wa' ? 'the older single WA chart' : o).join(' and ')}` : '') +
       (kept ? '' : ". This browser couldn't keep it, so you'll need to open it again next time."));
   }
-  const chartChanged = () => { $('welcome').hidden = hasChart(); windChanged(); };
+  const chartChanged = () => { $('welcome').hidden = hasChart(); if (!hasChart()) fillWelcome(); windChanged(); };
+  /** Where the user is for the welcome panel: a GPS fix, or one asked for once if the browser already allows it. */
+  let welcomeAt = null;
+  /**
+   * No chart: a download link per chart section, the one for where the user is first. (A web page can't download the
+   * release files itself: GitHub's file host doesn't allow other sites to read them.)
+   */
+  function fillWelcome() {
+    const p = gps.fix || welcomeAt;
+    const here = p && C.sectionFor(p.lat, p.lon);
+    const ids = Object.keys(C.SECTIONS).sort((a, b) => (b === here) - (a === here));
+    $('welcome-say').textContent = here ? 'Download the chart for where you are, then choose it here. It\'s kept in this browser, so you only do this once.'
+      : 'Download the chart sections you need, then choose them here. They\'re kept in this browser, so you only do this once.';
+    $('welcome-get').replaceChildren(...ids.map((id) => el('a.wget', {
+      href: `https://github.com/wufle/chompchamp/releases/latest/download/${id}.pmtiles`, target: '_blank', rel: 'noopener noreferrer' },
+    el('b', {}, C.SECTIONS[id].title), el('span.small', {}, `${id}.pmtiles${id === here ? ' · where you are' : ''}`))));
+    if (!p && isSecureContext && navigator.permissions && navigator.geolocation && !fillWelcome.asked) {
+      fillWelcome.asked = true;
+      // Only if already allowed: the welcome panel never asks for location itself.
+      navigator.permissions.query({ name: 'geolocation' }).then((st) => {
+        if (st.state !== 'granted') return;
+        navigator.geolocation.getCurrentPosition((pos) => {
+          welcomeAt = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+          if (!hasChart()) fillWelcome();
+        }, () => {}, { maximumAge: 600000, timeout: 15000 });
+      }).catch(() => {});
+    }
+  }
 
   // ---- Layers (MapLayers.kt: the same names, defaults and opacities) ------------------------------------------------------------------------
   const L = (id, prop, base) => ({ id, prop, base });

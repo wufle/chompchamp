@@ -473,6 +473,32 @@ const Core = (() => {
   /** Two sections that can't be shown together: one is part of the other ("wa" and "wa-south"). */
   const sectionsClash = (a, b) => a === b || a.startsWith(`${b}-`) || b.startsWith(`${a}-`);
 
+  /** The chart sections a release has: title and box [west, south, east, north], as in pipeline/scripts/sections.py
+   * (titles and boxes as in ChartSet.kt). */
+  const SECTIONS = {
+    'wa-north': { title: 'WA north: Shark Bay to the Kimberley', bbox: [112, -27, 129, -13] },
+    'wa-south': { title: 'WA south: Kalbarri to Esperance and the SA border', bbox: [112, -36, 129, -27] },
+  };
+  const SECTION_NEAR_KM = 300;
+  /** Roughly how far a place is from section id's box in km (0 inside); null for a section not known here. */
+  function sectionDistanceKm(id, lat, lon) {
+    const s = SECTIONS[id];
+    if (!s) return null;
+    const [w, so, e, n] = s.bbox;
+    const dLat = Math.max(so - lat, 0, lat - n), dLon = Math.max(w - lon, 0, lon - e) * Math.cos(lat * Math.PI / 180);
+    return 111.2 * Math.hypot(dLat, dLon);
+  }
+  /** The section of offered for a place: the one it lies in, or the nearest within SECTION_NEAR_KM; on a line
+   * between two, the first. Null when none is near (same as ChartSet.sectionFor in the app). */
+  function sectionFor(lat, lon, offered = Object.keys(SECTIONS)) {
+    let best = null, bestD = Infinity;
+    for (const id of offered) {
+      const d = sectionDistanceKm(id, lat, lon);
+      if (d !== null && d <= SECTION_NEAR_KM && d < bestD) { best = id; bestD = d; }
+    }
+    return best;
+  }
+
   /**
    * All the chart sections in use, looked up together (mirrors ChartSet in the app). Sections meet at a line, but a
    * tile on the line is in both: land and depth come from the first section with either there. A zone is kept whole
@@ -1313,7 +1339,7 @@ const Core = (() => {
 
   return { distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
     emptyRoute, cleanRoute, cleanMark, parseBackup, exportBackup, exportGpx, parseGpx, mergeById, mergeMarks,
-    GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, depthText, checkRoute, pos,
+    GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, SECTIONS, sectionFor, depthText, checkRoute, pos,
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,

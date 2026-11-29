@@ -27,11 +27,12 @@ Android 8.0 or newer. From the [**latest release**](https://github.com/wufle/cho
 | `chompchamp-planner.html` | [Planner](#planner-pc-and-iphone) for PC (also [on the web](https://wufle.github.io/chompchamp/)) | Optional |
 
 1. **Install the APK.** Allow "install unknown apps" when asked. It isn't on the Play Store, so Play Protect may warn.
-2. **Add the chart:** ☰ → **Charts, offline areas & updates… → Check for updates… → Download…** and tick the
-   sections you fish, or download them and use **Import chart or relief file…** (don't unzip them). Sections show
-   together and replace the older single `wa.pmtiles`.
-3. **Seabed imagery (optional):** same again with `wa-relief.pmtiles`.
-4. **Allow location.**
+2. **Allow location.**
+3. **Add the chart:** with no chart installed, the app offers to download one at start, with the section for where you
+   are ticked; tick any others you fish. Later: ☰ → **Charts, offline areas & updates… → Download charts…**. Or
+   download the files yourself and use **Import chart or relief file…** (don't unzip them). Sections show together and
+   replace the older single `wa.pmtiles`.
+4. **Seabed imagery (optional):** tick the reef relief pack too, or import `wa-relief.pmtiles`.
 5. **Satellite offline (optional):** ☰ → Charts, offline areas & updates… → **Save an area for offline use…**, fill the
    screen with your area, **Download this area**.
 
