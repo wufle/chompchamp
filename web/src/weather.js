@@ -373,7 +373,7 @@
       const x = (t) => left + ((right - left) * (t - from)) / (to - from), y = (h) => top + (bottom - top) * (0.5 - h / (2 * span));
       c.font = '10px system-ui, sans-serif'; c.fillStyle = '#9FB3C8'; c.strokeStyle = '#9FB3C83c';
       c.beginPath(); c.moveTo(left, y(0)); c.lineTo(right, y(0)); c.stroke();
-      c.fillText('MSL', 2, y(0) + 3); const hs = (span * C.Units.height.per).toFixed(1); c.fillText(`+${hs}`, 2, top + 4); c.fillText(`-${hs}`, 2, bottom);
+      c.fillText('MSL', 2, y(0) + 3); const spanU = (span * C.Units.height.per).toFixed(1); c.fillText(`+${spanU}`, 2, top + 4); c.fillText(`-${spanU}`, 2, bottom);
       const d = new Date(from); d.setMinutes(0, 0, 0);
       for (; d.getTime() < to; d.setHours(d.getHours() + 1)) {
         const hr = d.getHours();
