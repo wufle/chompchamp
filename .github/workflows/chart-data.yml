@@ -63,7 +63,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: pipeline/build/*_raw/osm_*.json
-          key: osm-${{ steps.week.outputs.week }}
+          key: osm-v2-${{ steps.week.outputs.week }}
 
       - name: Python packages for the detailed areas
         run: |
