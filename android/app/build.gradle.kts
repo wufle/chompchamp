@@ -15,8 +15,8 @@ android {
         applicationId = "au.chompchamp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "0.22.2"
+        versionCode = 61
+        versionName = "0.22.3"
     }
 
     signingConfigs {

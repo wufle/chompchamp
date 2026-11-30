@@ -2333,7 +2333,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val chartSource = sources.getJSONObject("chart")
         sources.remove("chart")
         sections.forEachIndexed { i, sec ->
-            val src = JSONObject(chartSource.toString()).put("url", "pmtiles://file://${sec.file.absolutePath}")
+            val src = JSONObject(chartSource.toString()).put("url", pmtilesUrl(sec.file))
             if (i > 0) src.remove("attribution")   // shown once
             sources.put("chart-${sec.id}", src)
         }
@@ -2352,7 +2352,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         // Reef relief: offline pack if imported, otherwise straight from the DoT server.
         val relief = JSONObject().put("type", "raster").put("tileSize", 256)
         if (reliefFile.exists()) {
-            relief.put("url", "pmtiles://file://${reliefFile.absolutePath}")
+            relief.put("url", pmtilesUrl(reliefFile))
         } else {
             relief.put("tiles", JSONArray().put(RELIEF_ONLINE)).put("minzoom", 10).put("maxzoom", 18)
                 .put("attribution", "Bathymetry imagery © WA Department of Transport (CC BY 4.0)")
@@ -2480,13 +2480,25 @@ class MainActivity : AppCompatActivity(), LocationListener {
      * Vector tiles → a chart section, named by its metadata ("ChompChamp chart wa-south"; the older single chart is
      * "wa"), replacing the same section and any it overlaps. Raster tiles → reef relief pack.
      */
+    /**
+     * MapLibre keeps each PMTiles file's header and directories by URL for as long as the app runs, so a file written
+     * again at the same path (a chart re-imported, updated, or removed and imported again) would be read with the old
+     * file's offsets, which crashes it. Each write gets a new URL for the same file: one more "./" in its path.
+     * Only touched on the main thread.
+     */
+    private val replacedFiles = mutableMapOf<String, Int>()
+
+    private fun pmtilesUrl(f: File) =
+        "pmtiles://file://${f.absoluteFile.parent}/${"./".repeat(replacedFiles[f.absolutePath] ?: 0)}${f.name}"
+
     private fun importChartFile(uri: Uri, then: ((Boolean) -> Unit)? = null) {
         Toast.makeText(this, R.string.importing, Toast.LENGTH_SHORT).show()
         val first = charts.isEmpty()
         io.execute {
-            val result = runCatching {
+            val tmp = File(reliefFile.parentFile, "import.tmp")
+            // The copy is checked here; it replaces the old file on the main thread, just before the map is reloaded.
+            val checked = runCatching {
                 reliefFile.parentFile?.mkdirs()
-                val tmp = File(reliefFile.parentFile, "import.tmp")
                 contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "cannot open file" }
                     tmp.outputStream().use { input.copyTo(it, 1 shl 20) }
@@ -2497,20 +2509,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     error("that isn't a .pmtiles chart file")
                 }
                 // PMTiles v3 header byte 99 = tile type: 1 MVT, 2 PNG, 3 JPEG, 4 WebP
-                if (header[99].toInt() != 1) {
-                    if (!tmp.renameTo(reliefFile)) error("could not save file")
-                    return@runCatching "Reef relief pack imported (works offline now)"
-                }
-                val id = ChartSet.sectionOf(ChartReader.metadata(tmp)?.optString("name"))
-                // A section replaces any it overlaps: "wa-south" the older single "wa" chart, and the other way round.
-                val replaced = charts.sections().filter { it.id != id && ChartSet.clash(it.id, id) }
-                if (!tmp.renameTo(charts.file(id))) error("could not save file")
-                replaced.forEach { it.file.delete() }
-                charts.refresh()
-                "Chart imported: ${ChartSet.title(id)}" + if (replaced.isEmpty()) "" else
-                    ". It replaces ${replaced.joinToString(" and ") { if (it.id == "wa") "the older single WA chart" else it.title }}"
+                if (header[99].toInt() != 1) null else ChartSet.sectionOf(ChartReader.metadata(tmp)?.optString("name"))
             }
             runOnUiThread {
+                val result = checked.mapCatching { id ->
+                    val target = if (id == null) reliefFile else charts.file(id)
+                    replacedFiles.merge(target.absolutePath, 1, Int::plus)
+                    // A section replaces any it overlaps: "wa-south" the older single "wa" chart, and the other way round.
+                    val replaced = if (id == null) emptyList() else charts.sections().filter { it.id != id && ChartSet.clash(it.id, id) }
+                    if (!tmp.renameTo(target)) error("could not save file")
+                    if (id == null) return@mapCatching "Reef relief pack imported (works offline now)"
+                    replaced.forEach { it.file.delete() }
+                    charts.refresh()
+                    "Chart imported: ${ChartSet.title(id)}" + if (replaced.isEmpty()) "" else
+                        ". It replaces ${replaced.joinToString(" and ") { if (it.id == "wa") "the older single WA chart" else it.title }}"
+                }
                 result.onSuccess { msg ->
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                     locationActive = false
