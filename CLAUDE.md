@@ -82,6 +82,8 @@ Gotchas:
   rendered features, so only work for what is on screen. Layers marked `queried` in `MapLayers` are hidden with
   opacity 0, never `visibility: none`.
 - Water without a depth band means *unknown*, not safe. Don't treat a missing depth as deep.
+- MapLibre caches a PMTiles file's header and directories by URL until the app exits. A chart written again at the
+  same path must get a new URL (`pmtilesUrl`), or MapLibre reads it with the old offsets and crashes.
 - Data-field cards are placed with translation; reset it when moving one into the group or it gets clipped.
 - Inside `apply {}` on a View, locals named `alpha` or `value` clash with the View's own properties.
 - `Slider` values must land on the step: use whole percents in steps of 5.
@@ -131,7 +133,9 @@ right-clicks.
 ## Pipeline (`pipeline/build.sh`)
 
 1. `fetch_zones.py`: fishing closures and marine parks. Classify by **schedule heading**, not order title
-   (marine park orders ban fishing park-wide, then allow it back by schedule).
+   (marine park orders ban fishing park-wide, then allow it back by schedule). Zones of one class covering nearly
+   the same water (two orders for one sanctuary, DPIRD's general use area and DBCA's park outline) are merged, or
+   they're drawn twice and look darker; the merged detail lists the others as "Also: ...".
 2. `build_bathy.sh`: statewide AusBathyTopo 250 m bands, contours and land.
 3. `build_metro.py REGION` (`--list` names them): detailed areas in `REGIONS`, from Kalbarri and the Abrolhos round to
    Esperance. Detail boxes (~10 m) sit on DoT 5 m grids and soundings with OpenStreetMap coast (breakwaters, groynes,
