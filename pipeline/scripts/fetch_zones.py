@@ -14,6 +14,10 @@ Every feature gets normalised properties:
   source      dataset name
   link        URL to the legal instrument when known
 
+Zones of the same class that cover nearly the same water (two orders for one sanctuary, or a DPIRD general use
+area and the DBCA outline of the same park) are merged into one feature, so they are drawn once; the detail
+lists the other orders ("Also: ...") with their links.
+
 Usage: fetch_zones.py OUTPUT.geojson
 """
 import json
@@ -21,6 +25,9 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+
+import shapely
+from shapely.geometry import shape
 
 WA_BBOX = (108.0, -40.0, 130.0, -10.0)  # generous: includes offshore AMPs
 
@@ -188,6 +195,61 @@ def feature(geometry, zone_class, name, detail, source, link):
     return {"type": "Feature", "geometry": geometry, "properties": props}
 
 
+SAME_WATER = 0.75  # intersection over union: Shoalwater's two park outlines are 0.81, nested rule areas under 0.55
+
+
+def merge_same_water(features):
+    """One feature for each group of same-class zones covering nearly the same water, keeping every order's text."""
+    shapes = [shapely.make_valid(shape(f["geometry"])) for f in features]
+    tree = shapely.STRtree(shapes)
+    parent = list(range(len(features)))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in zip(*tree.query(shapes, predicate="intersects")):
+        if j <= i or features[i]["properties"]["zone_class"] != features[j]["properties"]["zone_class"]:
+            continue
+        a, b = shapes[i], shapes[j]
+        both = a.intersection(b).area
+        if both and both / a.union(b).area >= SAME_WATER:
+            parent[root(j)] = root(i)
+    groups = {}
+    for i in range(len(features)):
+        groups.setdefault(root(i), []).append(i)
+    out = []
+    for members in groups.values():
+        if len(members) == 1:
+            out.append(features[members[0]])
+            continue
+        # The largest shape is kept (a park's outline rather than its general use area, which leaves out the
+        # sanctuaries drawn on top); the others' orders are listed in its detail.
+        members.sort(key=lambda i: -shapes[i].area)
+        base = dict(features[members[0]]["properties"])
+        also, sources = [], [base["source"]]
+        for i in members[1:]:
+            p = features[i]["properties"]
+            text = p.get("name") or ""
+            if p.get("detail") and p.get("detail") != base.get("detail"):
+                text += f", {p['detail']}"
+            if p.get("link") and not base.get("link"):
+                base["link"] = p["link"]
+            elif p.get("link") and p["link"] != base.get("link"):
+                text += f"\n{p['link']}"
+            if text.split("\n")[0] not in (base.get("name"), ""):
+                also.append(f"Also: {text}")
+            if p.get("source") not in sources:
+                sources.append(p.get("source"))
+        base["detail"] = "\n".join(x for x in [base.get("detail")] + also if x)
+        base["source"] = "; ".join(sources)
+        print(f"merged {len(members)} zones covering the same water: {base['name']}", file=sys.stderr)
+        out.append({"type": "Feature", "geometry": features[members[0]]["geometry"], "properties": base})
+    return out
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -195,7 +257,7 @@ def main():
     for label, fn in (("DPIRD closures", fetch_dpird), ("DBCA marine parks", fetch_dbca), ("Australian Marine Parks", fetch_amp)):
         print(f"Fetching {label}...", file=sys.stderr)
         features.extend(fn())
-    features = [f for f in features if f.get("geometry")]
+    features = merge_same_water([f for f in features if f.get("geometry")])
     with open(sys.argv[1], "w") as fh:
         json.dump({"type": "FeatureCollection", "features": features}, fh)
     counts = {}
