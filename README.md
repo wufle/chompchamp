@@ -21,7 +21,7 @@ Android 8.0 or newer. From the [**latest release**](https://github.com/wufle/cho
 | File | What it is | Needed? |
 |---|---|---|
 | `chompchamp-<version>.apk` | The app | Yes |
-| `wa-south.pmtiles` (~95 MB) | Offline chart, Kalbarri to Esperance and the SA border: depths, contours, coast, zones | Yes, for the south |
+| `wa-south.pmtiles` (~105 MB) | Offline chart, Kalbarri to Esperance and the SA border: depths, contours, coast, zones | Yes, for the south |
 | `wa-north.pmtiles` (~80 MB) | Offline chart, Shark Bay to the Kimberley | Yes, for the north |
 | `wa-relief.pmtiles` (~55 MB) | Offline 5 m seabed imagery, ~30 nearshore areas | Optional (streams when online) |
 | `chompchamp-planner.html` | [Planner](#planner-pc-and-iphone) for PC (also [on the web](https://wufle.github.io/chompchamp/)) | Optional |
