@@ -8,13 +8,13 @@ set -euo pipefail
 WORK=${WORK:-build}
 # xmin ymin xmax ymax (WGS84). WA coast from the NT border to the SA border.
 BBOX=${BBOX:-"112.0 -36.0 129.5 -13.0"}
-URL=${BATHY_URL:-"https://files.ausseabed.gov.au/survey/AusBathyTopo%20(Australia)%202024%20250m.zip"}
+URL=${BATHY_URL:-"https://files.ausseabed.gov.au/survey/AusBathyTopo_Australia_2026_250m.zip"}
 
 mkdir -p "$WORK/raw"
 ZIP="$WORK/ausbathytopo.zip"
 
 if [[ ! -s "$ZIP" ]]; then
-  echo ">> Downloading AusBathyTopo 250m (~2.6 GB)"
+  echo ">> Downloading AusBathyTopo 250m 2026 (~2.4 GB)"
   curl -fL --retry 5 --retry-delay 10 -o "$ZIP.part" "$URL"
   mv "$ZIP.part" "$ZIP"
 fi

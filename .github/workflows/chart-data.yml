@@ -43,7 +43,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: pipeline/build/ausbathytopo.zip
-          key: ausbathytopo-australia-2024-250m
+          key: ausbathytopo-australia-2026-250m
 
       # WA DoT survey files (last changed 2020) and AusSeabed survey zips, shared by the detailed areas.
       - name: Cache survey downloads
