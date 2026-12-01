@@ -148,7 +148,7 @@ The code is [MIT](LICENSE). **The data isn't:** each layer keeps its source's li
 
 | Layer | Source | Licence |
 |---|---|---|
-| Depth, contours, land (statewide, 250 m) | Geoscience Australia, [AusBathyTopo (Australia) 250m 2024](https://pid.geoscience.gov.au/dataset/ga/150050). Incorporates source bathymetry data reproduced under licence by permission of the Australian Hydrographic Office © Commonwealth of Australia 2009-2023 | CC BY 4.0 |
+| Depth, contours, land (statewide, 250 m) | Geoscience Australia, [AusBathyTopo 250m (Australia) 2026](https://pid.geoscience.gov.au/dataset/ga/151280). Incorporates source bathymetry data reproduced under licence by permission of the Australian Hydrographic Office © Commonwealth of Australia 2009-2026 | CC BY 4.0 |
 | Depth, contours: detailed areas (about 10 m) at Kalbarri, the Abrolhos, Geraldton, Dongara, Jurien Bay, Lancelin, Two Rocks to Preston Beach (with Rottnest, Cockburn Sound, the Swan and Canning rivers, Mandurah and Peel–Harvey), Bunbury and Geographe Bay, Augusta and Cape Leeuwin, Walpole to Albany, Bremer Bay, Hopetoun and Esperance | WA Department of Transport 5 m composite grids (DOT-022) and point soundings (DOT-021), 1972–2014. Heights relative to AHD (about mean sea level), not chart datum | CC BY 4.0 |
 | Depth, contours: the west coast shelf from Kalbarri to Cape Leeuwin (about 30 m), and LiDAR and multibeam in the detailed areas there | Geoscience Australia's [AusBathyTopo 30m (Perth) 2026](https://ecat.ga.gov.au/geonetwork/srv/eng/catalog.search#/metadata/61a348f7-077f-476a-b8a2-b8e3feb2a304), incorporating data © Commonwealth of Australia (AHO) | CC BY 4.0 |
 | Depth, contours: survey grids in Geographe Bay, off Cape Leeuwin, at Esperance and over the Bremer, Albany and Leeuwin canyons | © Commonwealth of Australia (Geoscience Australia), via [AusSeabed](https://www.ausseabed.gov.au/): [Geographe Marine Park 5 m grid 2018](https://pid.geoscience.gov.au/dataset/ga/121158), [South-west Corner Marine Park survey 2020–21](https://pid.geoscience.gov.au/dataset/ga/145281), Recherche Archipelago surveys [2003](https://pid.geoscience.gov.au/dataset/ga/145655) and [2005](https://pid.geoscience.gov.au/dataset/ga/145658) (with Curtin University), [Bremer, Leeuwin and Perth canyons survey 2020](https://pid.geoscience.gov.au/dataset/ga/145543) (RV Falkor) | CC BY 4.0 |
@@ -191,14 +191,14 @@ known only from official surveys (AHO ENCs) aren't in any free dataset.
 
 - [x] High-detail South West, Kalbarri to Esperance (DoT surveys, GA's 30 m grid, AusSeabed surveys)
 - [ ] High-detail areas further north (DoT surveys at Carnarvon, Exmouth, Dampier, Broome)
-- [ ] Newer national depth grid (AusBathyTopo 2026), and GA's 30 m Northern Australia grid
+- [ ] GA's 30 m Northern Australia grid
 - [ ] Depths adjusted to chart datum
 - [ ] Photos in backups
 - [ ] Sea surface temperature and chlorophyll (IMOS)
 - [ ] DoT tide stations and marine weather
 - [ ] Other states
 
-Done: offline fonts, off-screen zone alerts, offline satellite, in-app updates, planner with GPS, tides, weather and
+Done: the 2026 national depth grid, offline fonts, off-screen zone alerts, offline satellite, in-app updates, planner with GPS, tides, weather and
 catches, bag and size limits.
 
 ## For developers
