@@ -188,10 +188,10 @@
   const nCatches = (n) => `${n} catch${n === 1 ? '' : 'es'}`;
   const dur = (ms) => C.fmtDuration(ms / 3600000);
   const clock = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
-  function summary(start, end, duration, dist, moving, avg, max, n) {
+  function summary(start, end, duration, dist, avg, max, n) {
     const first = start > 0 ? `${clock(start)} to ${C.fmtClock(end)} · ${dur(duration)}\n` : '';
     const speeds = [avg !== null ? `average ${C.Units.speedText(avg)} under way` : null, max > 0 ? `top ${C.Units.speedText(max)}` : null].filter(Boolean).join(' · ');
-    return first + C.fmtNm(dist) + (moving > 0 ? ` · ${dur(moving)} under way` : '') + (speeds ? `\n${speeds}` : '') + (n > 0 ? `\n${nCatches(n)} logged` : '');
+    return first + C.fmtNm(dist) + (speeds ? `\n${speeds}` : '') + (n > 0 ? `\n${nCatches(n)} logged` : '');
   }
   function showTrips() {
     panel.show(TRIPS, (rows) => {
@@ -200,7 +200,7 @@
         rows.section('Recording this trip');
         const since = recStart(), now = Date.now(), n = currentCatches().length;
         rows.note(state.track.length < 2 ? `Recording since ${C.fmtClock(since)}. Waiting for the boat to move…${n ? `\n${nCatches(n)} logged` : ''}`
-          : summary(since, now, now - since, s.distanceNm, s.movingMs, s.avgMovingKn, s.maxKn, n));
+          : summary(since, now, now - since, s.distanceNm, s.avgMovingKn, s.maxKn, n));
         rows.actionRow('Mark a catch', 'Add', () => markCatch());
         if (state.track.length >= 2) rows.actionRow('Speed log and details', 'Open', () => showTripDetails(null));
         rows.actionRow('Stop recording', 'Stop…', askStopTrip);
@@ -239,9 +239,9 @@
     const points = t ? tripPoints(t.id) : state.track.slice(), fish = t ? catchesOf(t) : currentCatches();
     if (t) showTripOnMap(t, points, true);
     panel.show(t ? t.name : 'This trip', (rows) => {
-      if (!t) { const s = C.TripStats.of(points); rows.note(summary(s.start, s.end, s.durationMs, s.distanceNm, s.movingMs, s.avgMovingKn, s.maxKn, fish.length)); }
+      if (!t) { const s = C.TripStats.of(points); rows.note(summary(s.start, s.end, s.durationMs, s.distanceNm, s.avgMovingKn, s.maxKn, fish.length)); }
       else {
-        rows.note(summary(t.start, t.end, C.tripDuration(t), t.nm, t.movingMs, C.tripAvg(t), t.maxKn, fish.length));
+        rows.note(summary(t.start, t.end, C.tripDuration(t), t.nm, C.tripAvg(t), t.maxKn, fish.length));
         if (!layerState('saved_trip', true).on) rows.note("Saved trip is switched off in Layers, so it isn't showing on the map.");
       }
       const chart = speedChart(points, (i) => {

@@ -63,7 +63,7 @@ class TripsPanel(
                 val n = host.currentCatches().size
                 rows.note(if (host.track.points.size < 2) "Recording since ${Geo.fmtClock(since)}. Waiting for the boat to move…" +
                     (if (n > 0) "\n${catches(n)} logged" else "")
-                else summary(since, now, now - since, s.distanceNm, s.movingMs, s.avgMovingKn, s.maxKn, host.currentCatches().size))
+                else summary(since, now, now - since, s.distanceNm, s.avgMovingKn, s.maxKn, host.currentCatches().size))
                 rows.actionRow("Mark a catch", "Add") { host.logCatch() }
                 if (host.track.points.size >= 2) rows.actionRow("Speed log and details", "Open") { showDetails(null) }
                 rows.actionRow("Stop recording", "Stop…") { host.stopTrip() }
@@ -110,10 +110,10 @@ class TripsPanel(
     /** Totals can pass the 99 hours that [Geo.fmtDuration] allows. */
     private fun dur2(ms: Long) = "${ms / 3_600_000} h"
 
-    private fun summary(start: Long, end: Long, duration: Long, dist: Double, moving: Long, avg: Double?, max: Double, n: Int): String {
+    private fun summary(start: Long, end: Long, duration: Long, dist: Double, avg: Double?, max: Double, n: Int): String {
         val first = if (start > 0) "${clock(start)} to ${Geo.fmtClock(end)} · ${dur(duration)}\n" else ""
         val speeds = listOfNotNull(avg?.let { "average ${kn(it)} under way" }, if (max > 0) "top ${kn(max)}" else null).joinToString(" · ")
-        return first + nm(dist) + (if (moving > 0) " · ${dur(moving)} under way" else "") +
+        return first + nm(dist) +
             (if (speeds.isEmpty()) "" else "\n$speeds") + if (n > 0) "\n${catches(n)} logged" else ""
     }
 
@@ -127,9 +127,9 @@ class TripsPanel(
         panel.show(t?.name ?: "This trip", { rows ->
             if (t == null) {
                 val s = TripStats.of(points)
-                rows.note(summary(s.start, s.end, s.durationMs, s.distanceNm, s.movingMs, s.avgMovingKn, s.maxKn, fish.size))
+                rows.note(summary(s.start, s.end, s.durationMs, s.distanceNm, s.avgMovingKn, s.maxKn, fish.size))
             } else {
-                rows.note(summary(t.start, t.end, t.durationMs, t.distanceNm, t.movingMs, t.avgMovingKn, t.maxKn, fish.size))
+                rows.note(summary(t.start, t.end, t.durationMs, t.distanceNm, t.avgMovingKn, t.maxKn, fish.size))
                 if (!host.savedTripLayerOn) rows.note("Saved trip is switched off in Layers, so it isn't showing on the map.")
             }
             val chart = SpeedChartView(ctx, look)
