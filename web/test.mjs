@@ -374,4 +374,16 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   U.set({});
 }
 
+{ // Velocity vectors (VectorsTest.kt)
+  const here = { lat: -32, lon: 115.5 }, V = C.Vectors;
+  const v = V.of(here, 0, 12, 6, 14);
+  near(C.distanceNm(here, v.to), 1.2, 1e-6);
+  assert.deepEqual(v.marks.map((m) => m.six), [false, false, false, false, false]);
+  near(C.distanceNm(here, v.marks[0].pos), 0.2, 1e-6);
+  assert.deepEqual(V.of(here, 90, 12, 30, 14).marks.map((m, i) => (m.six ? i + 1 : 0)).filter(Boolean), [6, 12, 18, 24]);
+  assert.deepEqual(V.of(here, 0, 12, 30, 9).marks.map((m) => m.six), [true, true, true, true]);
+  assert.equal(V.of(here, 0, 12, 30, 6).marks.length, 0);
+  assert.equal(V.of(here, 0, 0, 6, 14), null);
+}
+
 console.log('planner tests passed');

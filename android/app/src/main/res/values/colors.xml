@@ -16,6 +16,9 @@
     <color name="measure_line">#101C2B</color>
     <color name="measure_casing">#FFFFFF</color>
 
+    <!-- Your boat's velocity vector: dark, like an ECDIS's own ship (S-52 SHIPS). -->
+    <color name="own_vector">#101C2B</color>
+
     <!-- AIS vessel colours the user can choose from (Display). Light green is the default. -->
     <color name="ais_light_green">#9CCC65</color>
     <color name="ais_teal">#00796B</color>

@@ -155,6 +155,7 @@
     const img = drawBoatShape(L.boat_shape, L.boat_colour, px, L.boat_alpha).getContext('2d').getImageData(0, 0, px, px);
     if (map.hasImage('own-boat')) map.removeImage('own-boat');
     if (map.getStyle()) map.addImage('own-boat', img, { pixelRatio: 2 });
+    if (map.getLayer('own-vector-marks')) map.setLayoutProperty('own-vector-marks', 'icon-size', L.boat_scale);   // marks follow the boat's size
   }
 
   // ---- Display panel ---------------------------------------------------------------------------------------------------------------------
@@ -190,6 +191,9 @@
         const i = await pickOne('AIS vessel colour', AIS_COLOURS.map((c) => c[1]), Math.max(0, AIS_COLOURS.findIndex((c) => c[0] === L.ais_colour)));
         if (i !== null) { state.look.ais_colour = AIS_COLOURS[i][0]; save(); styleAis(); refreshDisplayPanel(); }
       });
+      // ECDIS vector time: your boat and the AIS vessels show where they'll be this many minutes ahead.
+      rows.choiceRow('Vector time (min)', C.Vectors.TIMES.map(String), C.Vectors.TIMES.indexOf(vectorMin()),
+        (i) => { state.look.vector_min = C.Vectors.TIMES[i]; save(); drawVectors(); refreshDisplayPanel(); }, (c) => `${c} minutes ahead`);
       rows.section('Your boat');
       const name = el('p.note', {}, (BOATS.find((b) => b[0] === L.boat_shape) || BOATS[0])[1]);
       const strip = el('div.boats', {}, BOATS.map(([k, label]) => {

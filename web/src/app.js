@@ -62,8 +62,10 @@
   const KNOBS = [['field_scale', 0.6, 2, 1], ['field_alpha', 0, 1, 0.7], ['control_scale', 0.7, 1.6, 1], ['control_alpha', 0.25, 1, 0.85],
     ['ais_scale', 0.5, 2, 1], ['catch_scale', 0.5, 2, 1], ['place_scale', 0.6, 2, 1], ['boat_scale', 0.5, 2.5, 1], ['boat_alpha', 0.3, 1, 1],
     ['measure_scale', 0.6, 2, 1], ['measure_alpha', 0.3, 1, 1]];
-  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', scale_bar: true, bag_button: true, rec_button: true, measure_button: true, measure_ring: true };
+  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', vector_min: 6, scale_bar: true, bag_button: true, rec_button: true, measure_button: true, measure_ring: true };
   const look = () => ({ ...LOOK_DEFAULTS, ...state.look });
+  /** Velocity vector time for your boat and AIS vessels, minutes (Appearance.vectorMin). */
+  const vectorMin = () => (C.Vectors.TIMES.includes(look().vector_min) ? look().vector_min : C.Vectors.DEFAULT_MIN);
   /** AIS vessel colours the user can choose from (Display); light green is the default. */
   const AIS_COLOURS = [['light_green', 'Light green', '#9CCC65'], ['teal', 'Teal', '#00796B'], ['light_blue', 'Light blue', '#4FC3F7']];
   const aisColour = () => (AIS_COLOURS.find((c) => c[0] === look().ais_colour) || AIS_COLOURS[0])[2];
@@ -218,12 +220,13 @@
       ['marks', 'Marks', true, [L('marks', 'circle-opacity', 1), L('marks', 'circle-stroke-opacity', 1), L('marks-label', 'text-opacity', 1)]],
       ['drift', 'Drift line', true, [L('drift-line', 'line-opacity', 1), L('drift-end', 'circle-opacity', 1), L('drift-end', 'circle-stroke-opacity', 1)]],
       ['track', 'Track', true, [L('track-line', 'line-opacity', 0.75)]],
+      ['own_vector', 'Boat vector', true, [L('own-vector', 'line-opacity', 1), L('own-vector-marks', 'icon-opacity', 1)]],
       ['saved_trip', 'Saved trip', true, [L('trip-line', 'line-opacity', 0.9), L('trip-dots', 'circle-opacity', 1), L('trip-dots', 'circle-stroke-opacity', 1)]],
       ['catches', 'Catches', true, [L('catches', 'icon-opacity', 1)]],
       ['anchor', 'Anchor circle', true, [L('anchor-fill', 'fill-opacity', 0.12), L('anchor-line', 'line-opacity', 1)]],
     ]],
     ['Live (needs internet)', [['wind', 'Wind (forecast)', false, []], ['waves', 'Waves (forecast)', false, []],
-      ['ais', 'Vessels (AIS)', false, [L('ais-vector', 'line-opacity', 0.8), L('ais', 'icon-opacity', 1), L('ais', 'text-opacity', 1)]]]],
+      ['ais', 'Vessels (AIS)', false, [L('ais-vector', 'line-opacity', 0.8), L('ais-vector-marks', 'icon-opacity', 0.8), L('ais', 'icon-opacity', 1), L('ais', 'text-opacity', 1)]]]],
   ];
   const layerState = (key, def) => ({ on: def, pct: 100, ...(state.layers[key] || {}) });
 
@@ -252,6 +255,7 @@
     '?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=png32&transparent=true&layers=show:2&f=image';
   const MAGENTA = '#d81b60', FONT = ['Noto Sans Regular'];
   const MEASURE_INK = '#101C2B', MEASURE_EDGE = '#ffffff';   // colors.xml measure_line, measure_casing
+  const OWN_VECTOR = '#101C2B';   // colors.xml own_vector
   const fc = (features) => ({ type: 'FeatureCollection', features });
   const line = (pts) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pts.map((p) => [p.lon, p.lat]) } });
   const point = (p, properties) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [p.lon, p.lat] } });
@@ -289,7 +293,7 @@
     }
     s.sources.hazards = { type: 'geojson', data: DATA.hazards, attribution: 'Marks © WA Department of Transport (CC BY 4.0), © OpenStreetMap contributors' };
     s.sources.places = { type: 'geojson', data: DATA.places, attribution: 'Places © OpenStreetMap contributors, boat ramps © WA Department of Transport (CC BY 4.0)' };
-    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector', 'measure-line', 'measure-ring', 'measure-ends', 'measure-label']) {
+    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector', 'ais-vector-marks', 'own-vector', 'own-vector-marks', 'measure-line', 'measure-ring', 'measure-ends', 'measure-label']) {
       s.sources[k] = { type: 'geojson', data: fc([]) };
     }
     const halo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 };
@@ -320,6 +324,9 @@
       { id: 'nav-line', type: 'line', source: 'nav-line', paint: { 'line-color': MAGENTA, 'line-width': 2, 'line-dasharray': [2, 2] } },
       { id: 'drift-line', type: 'line', source: 'drift', paint: { 'line-color': '#ef6c00', 'line-width': 3, 'line-dasharray': [1.5, 1] } },
       { id: 'drift-end', type: 'circle', source: 'drift-end', paint: { 'circle-radius': 5, 'circle-color': '#ef6c00', 'circle-stroke-color': '#ffffff', 'circle-stroke-width': 1.5 } },
+      // Your boat's velocity vector (Vectors): a solid line, minute marks, and the double arrowhead of a ground-stabilised vector.
+      { id: 'own-vector', type: 'line', source: 'own-vector', paint: { 'line-color': OWN_VECTOR, 'line-width': 2 } },
+      { id: 'own-vector-marks', type: 'symbol', source: 'own-vector-marks', layout: { 'icon-image': ['get', 'icon'], 'icon-rotate': ['to-number', ['get', 'rot']], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': Lk.boat_scale } },
       { id: 'route-mid', type: 'circle', source: 'route-mid', paint: { 'circle-radius': 5, 'circle-color': '#ffffff', 'circle-opacity': 0.6, 'circle-stroke-color': MAGENTA, 'circle-stroke-width': 1 } },
       { id: 'route-wpts', type: 'circle', source: 'route-wpts', paint: { 'circle-radius': ['case', active, 10, 7], 'circle-color': ['case', active, MAGENTA, '#ffffff'],
         'circle-stroke-color': MAGENTA, 'circle-stroke-width': 3 } },
@@ -331,7 +338,9 @@
       { id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': 7, 'circle-color': ['to-color', ['get', 'color'], '#fdd835'], 'circle-stroke-color': '#4e342e', 'circle-stroke-width': 2 } },
       { id: 'marks-label', type: 'symbol', source: 'marks', layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11,
         'text-offset': [0, 1.5] }, paint: { 'text-color': '#4e342e', ...halo } },
-      { id: 'ais-vector', type: 'line', source: 'ais-vector', paint: { 'line-color': aisColour(), 'line-width': 1.5, 'line-opacity': 0.8 } },
+      // ECDIS (IEC 62288): an AIS target's velocity vector is dashed, with the same time marks as your boat's.
+      { id: 'ais-vector', type: 'line', source: 'ais-vector', paint: { 'line-color': aisColour(), 'line-width': 1.5, 'line-opacity': 0.8, 'line-dasharray': [3, 2] } },
+      { id: 'ais-vector-marks', type: 'symbol', source: 'ais-vector-marks', layout: { 'icon-image': ['get', 'icon'], 'icon-rotate': ['to-number', ['get', 'rot']], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': Lk.ais_scale }, paint: { 'icon-opacity': 0.8 } },
       { id: 'ais', type: 'symbol', source: 'ais', layout: { 'icon-image': ['get', 'icon'], 'icon-rotate': ['to-number', ['get', 'rot']], 'icon-rotation-alignment': 'map',
         'icon-size': Lk.ais_scale, 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'text-field': ['step', ['zoom'], '', 11.5, ['get', 'name']],
         'text-font': FONT, 'text-size': 10.5, 'text-anchor': 'top', 'text-offset': [0, 1], 'text-optional': true },
@@ -378,9 +387,10 @@
     if (e.id === 'catch') map.addImage('catch', catchIcon(), { pixelRatio: 2 });
     if (e.id === 'own-boat') updateBoatIcon();
     if (e.id.startsWith('ais-')) addAisIcon(e.id);
+    if (e.id.startsWith('vec-')) addVectorIcon(e.id);
   });
   map.on('style.load', () => { applyLayers(); applyDepthUnit(); updateBoatIcon(); styleMeasure(); drawData(); });
-  map.on('moveend', () => { const c = map.getCenter(); state.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; save(); });
+  map.on('moveend', () => { const c = map.getCenter(); state.view = { lon: c.lng, lat: c.lat, zoom: map.getZoom() }; save(); drawVectors(); });
   const rebuildStyle = () => map.setStyle(buildStyle(), { diff: false });
 
   function setData(id, features) { const s = map.getSource(id); if (s) s.setData(fc(features)); }

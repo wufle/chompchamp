@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var modeButtons: LinearLayout
 
     private var map: MapLibreMap? = null
-    private val overlays by lazy { NavOverlays(resources.displayMetrics.density) }
+    private val overlays by lazy { NavOverlays(resources.displayMetrics.density, ContextCompat.getColor(this, R.color.own_vector)) }
     private val hazards by lazy { Hazards(this) }
     private val places by lazy { Places(this) }
     private lateinit var navigator: Navigator
@@ -353,7 +353,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 if (waveView.showing) waveView.invalidate()
                 if (measure != null) measureView.invalidate()
             }
-            m.addOnCameraIdleListener { updateScaleBar(); offlinePanel.onCameraIdle(); fetchWindForView() }
+            m.addOnCameraIdleListener { updateScaleBar(); offlinePanel.onCameraIdle(); fetchWindForView(); updateVectors() }
             m.addOnMapClickListener { p -> onMapTap(p); true }
             m.addOnMapLongClickListener { p -> onMapLongPress(p); true }
             loadStyle()
@@ -463,6 +463,24 @@ class MainActivity : AppCompatActivity(), LocationListener {
         overlays.setAnchor(anchor, settings.anchorRadiusM)
         overlays.setTrack(visibleTrack())
         showCatchesOnMap()
+        updateOwnVector()
+    }
+
+    /** Your boat's velocity vector from the last fix (Vectors): on each fix, and when the zoom changes which marks fit. */
+    private fun updateOwnVector() {
+        val m = map ?: return
+        val f = lastFix
+        val sog = f?.takeIf { it.hasSpeed() }?.let { it.speed * Geo.KN_PER_MS }
+        val cog = f?.takeIf { it.hasBearing() && it.speed > 0.5f }?.bearing?.toDouble()
+        val v = if (f == null || sog == null || cog == null) null
+        else Vectors.of(LatLon(f.latitude, f.longitude), cog, sog, look.vectorMin, m.cameraPosition.zoom)
+        overlays.setOwnVector(v, cog ?: 0.0)
+    }
+
+    /** The vector time or the zoom changed: your boat's vector and the AIS vessels' again. */
+    private fun updateVectors() {
+        updateOwnVector()
+        if (layers.isOn(MapOverlay.AIS)) ais.redraw()
     }
 
     /** A round action button in the bottom row with one [word] under it. Long-press shows [label]. */
@@ -1531,6 +1549,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 AisBox(b.southWest.latitude, b.southWest.longitude, b.northEast.latitude, b.northEast.longitude)
             }?.takeIf { it.s.isFinite() && it.w.isFinite() && it.n > it.s && it.e > it.w }
         },
+        vectorMin = { look.vectorMin },
+        zoom = { map?.cameraPosition?.zoom },
         onChanged = { if (aisLabel.visibility == View.VISIBLE) aisLabel.text = ais.status() },
     )
 
@@ -2021,6 +2041,13 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     }
                     .setNegativeButton(android.R.string.cancel, null).show()
             }
+            // ECDIS vector time: your boat and the AIS vessels show where they'll be this many minutes ahead.
+            rows.choiceRow("Vector time (min)", Vectors.TIMES.map { "$it" }, Vectors.TIMES.indexOf(look.vectorMin),
+                describe = { "$it minutes ahead" }) { i ->
+                look.vectorMin = Vectors.TIMES[i]
+                updateVectors()
+                refreshDisplayPanel()
+            }
             boatPicker(rows)
             rows.actionRow("Record button", if (look.showRecordButton) "On" else "Off") {
                 look.showRecordButton = !look.showRecordButton
@@ -2176,6 +2203,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         aisLabel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         ais.setScale(look.aisScale)
         updateBoatIcon()
+        overlays.setVectorScale(look.boatScale)
         ais.setColour(look.aisColour)
         overlays.setCatchScale(look.catchScale)
         map?.style?.let { places.setScale(it, look.placeScale) }
@@ -2618,6 +2646,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         lastFix = location
         // With the screen off there's no map to update, only the trip log, guidance and anchor alarm.
         if (locationActive && started) m.locationComponent.forceLocationUpdate(location)
+        if (started) updateOwnVector()
 
         val pos = LatLon(location.latitude, location.longitude)
         val sog = if (location.hasSpeed()) location.speed * Geo.KN_PER_MS else null

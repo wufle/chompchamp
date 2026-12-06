@@ -135,6 +135,37 @@
     const f = gps.fix;
     setData('boat', f ? [point(f, { rot: gps.heading ?? 0 })] : []);
     setData('boat-acc', f && f.acc > 15 ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [C.circle(f, Math.min(f.acc, 2000))] } }] : []);
+    drawOwnVector();
+  }
+  /** Your boat's velocity vector from the last fix (C.Vectors): on each fix, and when the zoom changes which marks fit. */
+  function drawOwnVector() {
+    const f = gps.fix, v = f && gps.cog !== null && gps.sog !== null ? C.Vectors.of(f, gps.cog, gps.sog, vectorMin(), map.getZoom()) : null;
+    setData('own-vector', v ? [line([v.from, v.to])] : []);
+    setData('own-vector-marks', v ? vectorMarks(v, gps.cog, 'vec-own', true) : []);
+  }
+  /** The vector time or the zoom changed: your boat's vector and the AIS vessels' again. */
+  function drawVectors() { drawOwnVector(); if (aisOn()) drawAis(); }
+  /** Marks along a vector, turned with the map to the course: "<prefix>-1", "-6" and the arrowhead "-end". */
+  function vectorMarks(v, cog, prefix, arrow) {
+    return [...v.marks.map((m) => point(m.pos, { icon: `${prefix}-${m.six ? 6 : 1}`, rot: cog })), ...(arrow ? [point(v.to, { icon: `${prefix}-end`, rot: cog })] : [])];
+  }
+  /** Vector marks (VectorIcons in NavOverlays.kt), as S-52 draws them: a bar across the line each minute, a longer, heavier one
+   *  every six minutes, and an open double arrowhead with its tip in the middle of the image. Drawn pointing up, at 2x. */
+  function vectorIcon(kind, colour) {
+    const [w, h] = kind === '1' ? [8, 1.6] : kind === '6' ? [15, 2.6] : [14, 26];
+    const cv = Object.assign(document.createElement('canvas'), { width: Math.max(2, Math.round(w * 2)), height: Math.max(2, Math.round(h * 2)) }), c = cv.getContext('2d');
+    c.scale(2, 2);
+    if (kind === 'end') {
+      c.strokeStyle = colour; c.lineWidth = 2; c.lineCap = 'round'; c.lineJoin = 'round';
+      for (const y of [13, 18]) { c.beginPath(); c.moveTo(1.5, y + 5.5); c.lineTo(7, y); c.lineTo(12.5, y + 5.5); c.stroke(); }
+    } else { c.fillStyle = colour; c.fillRect(0, 0, w, h); }
+    return c.getImageData(0, 0, cv.width, cv.height);
+  }
+  /** "vec-own-1", "vec-ais-6", "vec-own-end"...; again to recolour. */
+  function addVectorIcon(id) {
+    if (!map.getStyle()) return;
+    if (map.hasImage(id)) map.removeImage(id);
+    map.addImage(id, vectorIcon(id.split('-')[2], id.startsWith('vec-own') ? OWN_VECTOR : aisColour()), { pixelRatio: 2 });
   }
   /** Nav line to the waypoint, the route with the one being steered to, drift line and anchor circle. */
   function drawNav() {

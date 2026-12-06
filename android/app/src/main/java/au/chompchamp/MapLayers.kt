@@ -35,6 +35,8 @@ enum class MapOverlay(val key: String, val shortLabel: String, val defaultOn: Bo
     MARKS("marks", "Marks", true),
     DRIFT("drift", "Drift line", true),
     TRACK("track", "Track", true),
+    /** Your boat's velocity vector: where it will be at the end of the vector time (Display). */
+    OWN_VECTOR("own_vector", "Boat vector", true),
     ANCHOR("anchor", "Anchor circle", true),
     SAVED_TRIP("saved_trip", "Saved trip", true),
     CATCHES("catches", "Catches", true),
@@ -95,6 +97,10 @@ class MapLayers(private val prefs: SharedPreferences) {
             StyleLayer("drift-end", Kind.CIRCLE, 1f),
         ),
         MapOverlay.TRACK to listOf(StyleLayer("track-line", Kind.LINE, 0.75f)),
+        MapOverlay.OWN_VECTOR to listOf(
+            StyleLayer(NavOverlays.OWN_VECTOR, Kind.LINE, 1f),
+            StyleLayer(NavOverlays.OWN_VECTOR_MARKS, Kind.SYMBOL, 1f),
+        ),
         MapOverlay.SAVED_TRIP to listOf(
             StyleLayer("trip-line", Kind.LINE, 0.9f),
             StyleLayer("trip-dots", Kind.CIRCLE, 1f),
@@ -104,7 +110,8 @@ class MapLayers(private val prefs: SharedPreferences) {
             StyleLayer(NavOverlays.CATCH_PHOTOS, Kind.SYMBOL, 1f),
         ),
         MapOverlay.AIS to listOf(
-            StyleLayer("ais-vector", Kind.LINE, 0.8f),
+            StyleLayer(Ais.VECTORS, Kind.LINE, 0.8f),
+            StyleLayer(Ais.VECTOR_MARKS, Kind.SYMBOL, 0.8f),
             StyleLayer(Ais.LAYER, Kind.SYMBOL, 1f),
         ),
         MapOverlay.ANCHOR to listOf(
@@ -170,7 +177,7 @@ class MapLayers(private val prefs: SharedPreferences) {
         "Chart" to listOf(MapOverlay.SATELLITE, MapOverlay.RELIEF, MapOverlay.DEPTH, MapOverlay.CONTOURS,
             MapOverlay.CONTOUR_LABELS, MapOverlay.LAND, MapOverlay.HAZARDS, MapOverlay.PLACES),
         "Zones" to listOf(MapOverlay.NO_TAKE, MapOverlay.RESTRICTED, MapOverlay.PARKS),
-        "My data" to listOf(MapOverlay.ROUTE, MapOverlay.MARKS, MapOverlay.DRIFT, MapOverlay.TRACK, MapOverlay.SAVED_TRIP,
+        "My data" to listOf(MapOverlay.ROUTE, MapOverlay.MARKS, MapOverlay.DRIFT, MapOverlay.TRACK, MapOverlay.OWN_VECTOR, MapOverlay.SAVED_TRIP,
             MapOverlay.CATCHES, MapOverlay.ANCHOR),
         "Live (needs internet)" to listOf(MapOverlay.WIND, MapOverlay.WAVES, MapOverlay.AIS),
     )

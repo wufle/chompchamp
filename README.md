@@ -77,6 +77,9 @@ Also in the ☰ menu:
   (EOT20; within ~0.1 m of the Fremantle, Esperance, Port Hedland and Broome gauges). Forecasts download for the area on
   screen and are kept for offline use.
 - **Vessels (AIS)** (online): nearby boats from volunteer stations. For interest, not collision avoidance.
+- **Velocity vectors:** your boat and AIS vessels show where they'll be in 3, 6, 12 or 30 minutes (Display), drawn as an
+  ECDIS draws them: a line along the course over ground with a mark every minute and a bigger one every six; AIS vectors
+  are dashed, and a vessel that sends its heading also gets a heading line.
 
 | Bag & size limits | Zone details | Zones |
 |:---:|:---:|:---:|

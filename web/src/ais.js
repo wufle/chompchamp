@@ -56,12 +56,16 @@
   function drawAis() {
     const now = Date.now(), list = aisOn() ? aisVessels(now) : [];
     setData('ais', list.map((v) => {
-      const dir = v.heading ?? v.cog, moving = C.vesselMoving(v);
-      return point(v, { mmsi: String(v.mmsi), name: C.vesselLabel(v), icon: `ais-${moving && dir !== null ? 'move' : 'stop'}${now - v.seen > AIS_OLD_MS ? '-old' : ''}`, rot: moving ? dir ?? 0 : 0 });
+      const dir = v.heading ?? v.cog, moving = C.vesselMoving(v), old = now - v.seen > AIS_OLD_MS;
+      // Turned to its heading, with a heading line, when it sends one; to its course over ground if not.
+      const icon = moving && v.heading !== null && !old ? 'ais-move-heading' : `ais-${moving && dir !== null ? 'move' : 'stop'}${old ? '-old' : ''}`;
+      return point(v, { mmsi: String(v.mmsi), name: C.vesselLabel(v), icon, rot: moving ? dir ?? 0 : 0 });
     }));
-    // Where it would be in six minutes, if it was heard recently.
-    setData('ais-vector', list.filter((v) => C.vesselMoving(v) && v.sog !== null && v.cog !== null && now - v.seen <= AIS_OLD_MS)
-      .map((v) => line([v, C.destination(v, v.cog, v.sog / 10)])));
+    // Where it will be at the end of the vector time, if it was heard recently.
+    const z = map.getZoom(), vecs = list.filter((v) => C.vesselMoving(v) && v.sog !== null && v.cog !== null && now - v.seen <= AIS_OLD_MS)
+      .map((v) => [C.Vectors.of(v, v.cog, v.sog, vectorMin(), z), v.cog]).filter(([x]) => x);
+    setData('ais-vector', vecs.map(([x]) => line([x.from, x.to])));
+    setData('ais-vector-marks', vecs.flatMap(([x, cog]) => vectorMarks(x, cog, 'vec-ais', false)));
     $('aislabel').textContent = aisStatus();
   }
   /** A short line by the map, with the credit AISHub asks to see next to its data. */
@@ -72,25 +76,30 @@
   }
   $('aislabel').onclick = () => showAisInfo();
 
-  /** Arrow for a moving vessel, dot for a stopped one. 22 units at 2x. */
-  function aisIcon(moving, colour) {
-    const cv = Object.assign(document.createElement('canvas'), { width: 44, height: 44 }), c = cv.getContext('2d');
+  /** Arrow for a moving vessel, dot for a stopped one. 22 units at 2x. [heading]: a solid line on from the tip, twice the
+   *  arrow's length, as an ECDIS draws an AIS target's heading line (the image grows to hold it, still centred on the vessel). */
+  function aisIcon(moving, colour, heading = false) {
+    const n = heading ? 88 : 22, cv = Object.assign(document.createElement('canvas'), { width: n * 2, height: n * 2 }), c = cv.getContext('2d');
     c.scale(2, 2); c.lineJoin = 'round';
-    const m = 11;
+    const m = n / 2;
+    if (heading) {
+      for (const [col, w] of [['#ffffff', 3.4], [colour, 1.6]]) { c.beginPath(); c.moveTo(m, m - 9); c.lineTo(m, m - 43); c.strokeStyle = col; c.lineWidth = w; c.stroke(); }
+    }
     c.beginPath();
     if (moving) { c.moveTo(m, m - 9); c.lineTo(m + 6, m + 8); c.lineTo(m, m + 4.5); c.lineTo(m - 6, m + 8); c.closePath(); } else c.arc(m, m, 4.5, 0, 7);
     c.fillStyle = colour; c.fill(); c.strokeStyle = '#ffffff'; c.lineWidth = 1.4; c.stroke();
-    return c.getImageData(0, 0, 44, 44);
+    return c.getImageData(0, 0, n * 2, n * 2);
   }
   function addAisIcon(id) {
     if (!map.getStyle()) return;
     if (map.hasImage(id)) map.removeImage(id);
-    map.addImage(id, aisIcon(id.includes('move'), id.endsWith('-old') ? AIS_GREY : aisColour()), { pixelRatio: 2 });
+    map.addImage(id, aisIcon(id.includes('move'), id.endsWith('-old') ? AIS_GREY : aisColour(), id.endsWith('-heading')), { pixelRatio: 2 });
   }
   /** The colour or size changed in Display. */
   function styleAis() {
-    for (const id of ['ais-move', 'ais-stop', 'ais-move-old', 'ais-stop-old']) if (map.hasImage(id)) addAisIcon(id);
-    if (map.getLayer('ais')) map.setLayoutProperty('ais', 'icon-size', look().ais_scale);
+    for (const id of ['ais-move', 'ais-stop', 'ais-move-old', 'ais-stop-old', 'ais-move-heading']) if (map.hasImage(id)) addAisIcon(id);
+    for (const id of ['vec-ais-1', 'vec-ais-6']) if (map.hasImage(id)) addVectorIcon(id);
+    for (const id of ['ais', 'ais-vector-marks']) if (map.getLayer(id)) map.setLayoutProperty(id, 'icon-size', look().ais_scale);
     if (map.getLayer('ais-vector')) map.setPaintProperty('ais-vector', 'line-color', aisColour());
   }
 

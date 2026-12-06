@@ -18,6 +18,7 @@ import org.maplibre.android.style.layers.PropertyFactory.iconRotate
 import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineDasharray
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.textAnchor
 import org.maplibre.android.style.layers.PropertyFactory.textColor
@@ -157,6 +158,10 @@ class Ais(
     private val maxAgeMin: () -> Int,
     /** The area on screen; null when the map isn't ready. */
     private val view: () -> AisBox?,
+    /** Velocity vector time, minutes, the same as your boat's (Vectors). */
+    private val vectorMin: () -> Int,
+    /** Map zoom, to leave out vector marks that would crowd together; null when the map isn't ready. */
+    private val zoom: () -> Double?,
     private val onChanged: () -> Unit,
 ) {
     private val main = Handler(Looper.getMainLooper())
@@ -281,9 +286,11 @@ class Ais(
     fun install(s: Style, dp: Float) {
         style = s
         this.dp = dp
-        for (id in listOf(SOURCE, VECTORS)) if (s.getSource(id) == null) s.addSource(GeoJsonSource(id))
+        for (id in listOf(SOURCE, VECTORS, VECTOR_MARKS)) if (s.getSource(id) == null) s.addSource(GeoJsonSource(id))
         addIcons(s)
-        s.addLayer(LineLayer("ais-vector", VECTORS).withProperties(lineColor(colour), lineWidth(1.5f)))
+        // ECDIS (IEC 62288): an AIS target's velocity vector is dashed, with the same time marks as your boat's.
+        s.addLayer(LineLayer(VECTORS, VECTORS).withProperties(lineColor(colour), lineWidth(1.5f), lineDasharray(arrayOf(3f, 2f))))
+        s.addLayer(VectorIcons.layer(VECTOR_MARKS, VECTOR_MARKS, scale))
         s.addLayer(SymbolLayer(LAYER, SOURCE).withProperties(
             iconImage(Expression.get("icon")), iconRotate(Expression.toNumber(Expression.get("rot"))),
             iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconSize(scale),
@@ -297,6 +304,8 @@ class Ais(
     private fun addIcons(s: Style) {
         // addImage replaces an image with the same id, so this also recolours.
         for (moving in listOf(true, false)) for (old in listOf(true, false)) s.addImage(iconId(moving, old), icon(moving, if (old) GREY else colour, dp))
+        s.addImage(HEADING_ICON, icon(true, colour, dp, headingLine = true))
+        VectorIcons.add(s, "vec-ais", colour, dp)
     }
 
     /** Colour of vessels heard recently (older ones stay grey). */
@@ -305,12 +314,12 @@ class Ais(
         colour = c
         val s = style?.takeIf { it.isFullyLoaded } ?: return
         addIcons(s)
-        s.getLayer("ais-vector")?.setProperties(lineColor(c))
+        s.getLayer(VECTORS)?.setProperties(lineColor(c))
     }
 
     fun setScale(v: Float) {
         scale = v
-        style?.takeIf { it.isFullyLoaded }?.getLayer(LAYER)?.setProperties(iconSize(v))
+        style?.takeIf { it.isFullyLoaded }?.let { s -> for (id in listOf(LAYER, VECTOR_MARKS)) s.getLayer(id)?.setProperties(iconSize(v)) }
     }
 
     /** Settings changed. */
@@ -323,29 +332,40 @@ class Ais(
         style?.takeIf { it.isFullyLoaded }?.let { s ->
             s.getSourceAs<GeoJsonSource>(SOURCE)?.setGeoJson(FeatureCollection.fromFeatures(list.map { v ->
                 val dir = v.heading ?: v.cog
+                val old = now - v.seen > OLD_MS
                 Feature.fromGeometry(pt(v.pos)).apply {
                     addStringProperty("mmsi", v.mmsi.toString())
                     addStringProperty("name", v.label)
-                    addStringProperty("icon", iconId(v.moving && dir != null, now - v.seen > OLD_MS))
+                    // Turned to its heading, with a heading line, when it sends one; to its course over ground if not.
+                    addStringProperty("icon", if (v.moving && v.heading != null && !old) HEADING_ICON else iconId(v.moving && dir != null, old))
                     addNumberProperty("rot", if (v.moving) dir ?: 0.0 else 0.0)
                 }
             }))
-            // Where it would be in six minutes, if it was heard recently.
-            s.getSourceAs<GeoJsonSource>(VECTORS)?.setGeoJson(FeatureCollection.fromFeatures(list.mapNotNull { v ->
+            // Where it will be at the end of the vector time, if it was heard recently.
+            val z = zoom()
+            val vectors = if (z == null) emptyList() else list.mapNotNull { v ->
                 val sog = v.sog
                 val cog = v.cog
-                if (!v.moving || sog == null || cog == null || now - v.seen > OLD_MS) return@mapNotNull null
-                Feature.fromGeometry(LineString.fromLngLats(listOf(pt(v.pos), pt(Geo.destination(v.pos, cog, sog / 10)))))
+                if (!v.moving || sog == null || cog == null || now - v.seen > OLD_MS) null
+                else Vectors.of(v.pos, cog, sog, vectorMin(), z)?.let { it to cog }
+            }
+            s.getSourceAs<GeoJsonSource>(VECTORS)?.setGeoJson(FeatureCollection.fromFeatures(vectors.map { (v, _) ->
+                Feature.fromGeometry(LineString.fromLngLats(listOf(pt(v.from), pt(v.to))))
             }))
+            s.getSourceAs<GeoJsonSource>(VECTOR_MARKS)?.setGeoJson(FeatureCollection.fromFeatures(
+                vectors.flatMap { (v, cog) -> VectorIcons.features(v, cog, "vec-ais", arrow = false) }))
         }
         onChanged()
     }
 
     private fun iconId(moving: Boolean, old: Boolean) = "ais-" + (if (moving) "move" else "stop") + if (old) "-old" else ""
 
-    /** Arrow for a moving vessel, dot for a stopped one. */
-    private fun icon(moving: Boolean, color: Int, dp: Float): Bitmap {
-        val size = (22 * dp).toInt()
+    /**
+     * Arrow for a moving vessel, dot for a stopped one. [headingLine]: a solid line on from the tip, twice the arrow's length,
+     * as an ECDIS draws an AIS target's heading line (the image grows to hold it, still centred on the vessel).
+     */
+    private fun icon(moving: Boolean, color: Int, dp: Float, headingLine: Boolean = false): Bitmap {
+        val size = ((if (headingLine) 88 else 22) * dp).toInt()
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val m = size / 2f
@@ -357,6 +377,11 @@ class Ais(
             val p = Path().apply {
                 moveTo(m, m - 9 * dp); lineTo(m + 6 * dp, m + 8 * dp); lineTo(m, m + 4.5f * dp); lineTo(m - 6 * dp, m + 8 * dp); close()
             }
+            if (headingLine) {
+                c.drawLine(m, m - 9 * dp, m, m - 43 * dp, edge.apply { strokeWidth = 3.4f * dp })
+                c.drawLine(m, m - 9 * dp, m, m - 43 * dp, Paint(fill).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * dp })
+                edge.strokeWidth = 1.4f * dp
+            }
             c.drawPath(p, fill); c.drawPath(p, edge)
         } else {
             c.drawCircle(m, m, 4.5f * dp, fill); c.drawCircle(m, m, 4.5f * dp, edge)
@@ -367,7 +392,9 @@ class Ais(
     companion object {
         const val LAYER = "ais"
         private const val SOURCE = "ais"
-        private const val VECTORS = "ais-vector"
+        const val VECTORS = "ais-vector"
+        const val VECTOR_MARKS = "ais-vector-marks"
+        private const val HEADING_ICON = "ais-move-heading"
         private const val API = "https://ais.openwaters.io/v1/vessels"
         private const val TICK_MS = 5_000L
         private const val MOVED_MS = 10_000L

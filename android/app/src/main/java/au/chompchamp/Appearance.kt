@@ -51,6 +51,11 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
         get() = prefs.getString("ui_boat_colour", null) ?: "natural"
         set(v) = prefs.edit().putString("ui_boat_colour", v).apply()
 
+    /** Velocity vector time for your boat and AIS vessels, minutes (Vectors). */
+    var vectorMin: Int
+        get() = prefs.getInt("ui_vector_min", Vectors.DEFAULT_MIN).takeIf { it in Vectors.TIMES } ?: Vectors.DEFAULT_MIN
+        set(v) = prefs.edit().putInt("ui_vector_min", v).apply()
+
     /** Scale bar at the bottom right of the map. */
     var showScaleBar: Boolean
         get() = prefs.getBoolean("ui_scale_bar", true)

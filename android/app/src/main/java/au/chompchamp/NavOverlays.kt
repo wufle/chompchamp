@@ -21,6 +21,8 @@ import org.maplibre.android.style.layers.PropertyFactory.iconAnchor
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.iconImage
 import org.maplibre.android.style.layers.PropertyFactory.iconOffset
+import org.maplibre.android.style.layers.PropertyFactory.iconRotate
+import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
 import org.maplibre.android.style.layers.PropertyFactory.iconSize
 import org.maplibre.android.style.layers.PropertyFactory.lineCap
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
@@ -45,10 +47,11 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
-/** Our own drawn layers on top of the chart: track, route, nav line, drift, marks, anchor. */
-class NavOverlays(private val dp: Float) {
+/** Our own drawn layers on top of the chart: track, route, nav line, drift, marks, anchor, your boat's velocity vector. */
+class NavOverlays(private val dp: Float, private val vectorColour: Int) {
     private var style: Style? = null
     private var catchScale = 1f
+    private var vectorScale = 1f
 
     companion object {
         const val ROUTE_WPTS = "route-wpts"
@@ -56,6 +59,8 @@ class NavOverlays(private val dp: Float) {
         const val MARK_PHOTOS = "marks-photo"
         const val CATCHES = "catches"
         const val CATCH_PHOTOS = "catches-photo"
+        const val OWN_VECTOR = "own-vector"
+        const val OWN_VECTOR_MARKS = "own-vector-marks"
         private const val TRIP_BLUE = "#1e88e5"
         private const val FONT = "Noto Sans Regular"
         private const val MAGENTA = "#d81b60"
@@ -65,7 +70,7 @@ class NavOverlays(private val dp: Float) {
     fun install(s: Style) {
         style = s
         for (id in listOf("track", "route-line", ROUTE_WPTS, "nav-line", "drift", "drift-end", MARKS, "anchor",
-            "trip", "trip-dots", CATCHES)) {
+            "trip", "trip-dots", CATCHES, OWN_VECTOR, OWN_VECTOR_MARKS)) {
             if (s.getSource(id) == null) s.addSource(GeoJsonSource(id))
         }
         s.addLayer(FillLayer("anchor-fill", "anchor").withProperties(fillColor("#1565c0"), fillOpacity(0.12f)))
@@ -82,6 +87,10 @@ class NavOverlays(private val dp: Float) {
             lineColor("#ef6c00"), lineWidth(3f), lineDasharray(arrayOf(1.5f, 1f))))
         s.addLayer(CircleLayer("drift-end", "drift-end").withProperties(
             circleRadius(5f), circleColor("#ef6c00"), circleStrokeColor("#ffffff"), circleStrokeWidth(1.5f)))
+        // Your boat's velocity vector (Vectors): a solid line, minute marks, and the double arrowhead of a ground-stabilised vector.
+        VectorIcons.add(s, "vec-own", vectorColour, dp)
+        s.addLayer(LineLayer(OWN_VECTOR, OWN_VECTOR).withProperties(lineColor(vectorColour), lineWidth(2f)))
+        s.addLayer(VectorIcons.layer(OWN_VECTOR_MARKS, OWN_VECTOR_MARKS, vectorScale))
         s.addLayer(CircleLayer(ROUTE_WPTS, ROUTE_WPTS).withProperties(
             circleRadius(Expression.switchCase(Expression.eq(Expression.get("active"), Expression.literal(true)),
                 Expression.literal(10f), Expression.literal(7f))),
@@ -147,6 +156,18 @@ class NavOverlays(private val dp: Float) {
 
     fun setNavLine(from: LatLon?, to: LatLon?) =
         set("nav-line", if (from != null && to != null) listOf(line(listOf(from, to))) else emptyList())
+
+    /** Your boat's velocity vector, or null to hide it. */
+    fun setOwnVector(v: Vectors.Vector?, cog: Double) {
+        set(OWN_VECTOR, if (v == null) emptyList() else listOf(line(listOf(v.from, v.to))))
+        set(OWN_VECTOR_MARKS, if (v == null) emptyList() else VectorIcons.features(v, cog, "vec-own", arrow = true))
+    }
+
+    /** Marks and arrowhead follow the boat's size. */
+    fun setVectorScale(v: Float) {
+        vectorScale = v
+        loaded()?.getLayer(OWN_VECTOR_MARKS)?.setProperties(iconSize(v))
+    }
 
     fun setDrift(from: LatLon?, to: LatLon?) {
         if (from == null || to == null) {
@@ -230,5 +251,50 @@ class NavOverlays(private val dp: Float) {
         if (center == null) { set("anchor", emptyList()); return }
         val ring = Geo.circle(center, radiusM / Geo.M_PER_NM).map { pt(it) }
         set("anchor", listOf(Feature.fromGeometry(Polygon.fromLngLats(listOf(ring)))))
+    }
+}
+
+/**
+ * The marks on a velocity vector (Vectors), as S-52 draws them: a short bar across the line each minute, a longer, heavier one
+ * every six minutes, and an open double arrowhead at the end of a ground-stabilised vector. Drawn pointing up; the map turns
+ * them to the course.
+ */
+object VectorIcons {
+    /** Adds "<prefix>-1", "<prefix>-6" and "<prefix>-end" in [colour]; again to recolour. */
+    fun add(s: Style, prefix: String, colour: Int, dp: Float) {
+        s.addImage("$prefix-1", bar(8f, 1.6f, colour, dp))
+        s.addImage("$prefix-6", bar(15f, 2.6f, colour, dp))
+        s.addImage("$prefix-end", arrow(colour, dp))
+    }
+
+    private fun bar(wDp: Float, hDp: Float, colour: Int, dp: Float): Bitmap =
+        Bitmap.createBitmap((wDp * dp).toInt().coerceAtLeast(2), (hDp * dp).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            .apply { eraseColor(colour) }
+
+    /** Its tip is at the middle of the image, so it sits on the end of the line like the bars sit on it. */
+    private fun arrow(colour: Int, dp: Float): Bitmap {
+        val w = 14 * dp
+        val b = Bitmap.createBitmap(w.toInt(), (26 * dp).toInt(), Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = colour; style = Paint.Style.STROKE; strokeWidth = 2 * dp; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+        }
+        val c = Canvas(b)
+        for (y in listOf(13f, 18f)) c.drawPath(Path().apply {
+            moveTo(1.5f * dp, (y + 5.5f) * dp); lineTo(w / 2, y * dp); lineTo(w - 1.5f * dp, (y + 5.5f) * dp)
+        }, paint)
+        return b
+    }
+
+    /** A symbol layer for [features]: turned with the map, never hidden by other symbols. */
+    fun layer(id: String, source: String, size: Float): SymbolLayer = SymbolLayer(id, source).withProperties(
+        iconImage(Expression.get("icon")), iconRotate(Expression.toNumber(Expression.get("rot"))),
+        iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP), iconSize(size), iconAllowOverlap(true), iconIgnorePlacement(true))
+
+    fun features(v: Vectors.Vector, cog: Double, prefix: String, arrow: Boolean): List<Feature> {
+        fun f(p: LatLon, icon: String) = Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).apply {
+            addStringProperty("icon", icon)
+            addNumberProperty("rot", cog)
+        }
+        return v.marks.map { f(it.pos, if (it.six) "$prefix-6" else "$prefix-1") } + if (arrow) listOf(f(v.to, "$prefix-end")) else emptyList()
     }
 }

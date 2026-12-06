@@ -997,6 +997,21 @@ const Core = (() => {
     const lon2 = lon1 + Math.atan2(Math.sin(t) * Math.sin(d) * Math.cos(lat1), Math.cos(d) - Math.sin(lat1) * Math.sin(lat2));
     return { lat: deg(lat2), lon: ((deg(lon2) + 540) % 360) - 180 };
   }
+  /** Velocity vectors as an ECDIS draws them (Vectors.kt): from the vessel along its course over ground, as long as the
+   *  distance covered in the vector time, with a mark every minute and a bigger one every six minutes. */
+  const Vectors = {
+    TIMES: [3, 6, 12, 30], DEFAULT_MIN: 6,
+    /** Marks closer together than this on screen are left out: the one-minute marks first, then the six-minute ones. */
+    MIN_GAP_DP: 6,
+    dpPerNm: (zoom, lat) => 512 * 2 ** zoom / 360 / 60 / Math.cos(rad(lat)),
+    of(pos, cog, sogKn, minutes, zoom) {
+      if (!(sogKn > 0) || minutes <= 0) return null;
+      const to = destination(pos, cog, sogKn * minutes / 60), gap = sogKn / 60 * Vectors.dpPerNm(zoom, pos.lat);
+      const step = gap >= Vectors.MIN_GAP_DP ? 1 : gap * 6 >= Vectors.MIN_GAP_DP ? 6 : 0, marks = [];
+      if (step) for (let k = step; k < minutes; k += step) marks.push({ pos: destination(pos, cog, sogKn * k / 60), six: k % 6 === 0 });
+      return { from: pos, to, marks };
+    },
+  };
   /** For data fields labelled "nm": no unit unless it's metres (Geo.fmtNm). fmtNm above is Geo.fmtDist. */
   const fieldNm = (nm) => uDist(nm);
   const fmtXte = (nm) => `${fieldNm(Math.abs(nm))} ${nm >= 0 ? 'R' : 'L'}`;
@@ -1434,7 +1449,7 @@ const Core = (() => {
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
     xteNm, sogCog, compass, circle, Tides, BagLimits, LIMIT_AREAS, areaLabel, plain, dayOf, closureOn, checkCatch,
     cleanCatch, catchTitle, catchDetails, catchesCsv, trimNum, parseForecast, forecastAt, windText, wavesText,
-    Units, UNIT_CHOICES, windBudgetWait, alongTrackNm, destination, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
+    Units, UNIT_CHOICES, windBudgetWait, alongTrackNm, destination, Vectors, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
     tripOf, cleanTrip, tripAvg, tripDuration, encodeTrip, decodeTrip, catchesIn, archiveTrack, tripGpx, speedCsv, dayLabel, TRACK_MAX, GAP_MS,
     windGrid, windFits, parseWindGrid, windEnd, windCovers, windAt, wavesAt, waveFrame, windFrame, windShort, wavesShort, WAVE_KEYS, scaleBar,
     parseVessels, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };
