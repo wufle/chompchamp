@@ -96,6 +96,7 @@
     // Tracks asked for, until hidden (or the layer is switched off), joined on to the vessel while it's on the map.
     const byMmsi = new Map(list.map((v) => [v.mmsi, v]));
     setData('ais-track', [...ais.tracks].flatMap(([mmsi, t]) => C.trackLines(t.track, byMmsi.get(mmsi)).map((pts) => line(pts))));
+    $('cleartracks').hidden = !(aisOn() && ais.tracks.size);
     $('aislabel').textContent = aisStatus();
   }
   /** A short line by the map, with the credit AISHub asks to see next to its data. */
@@ -105,6 +106,7 @@
     return `AIS: Open Waters, AISHub contributors\n${n} vessel${n === 1 ? '' : 's'}${age >= 3 ? `\nNo update for ${age} min` : ''}`;
   }
   $('aislabel').onclick = () => showAisInfo();
+  $('cleartracks').onclick = () => { ais.tracks.clear(); drawAis(); };
 
   /** Arrow for a moving vessel, dot for a stopped one. 22 units at 2x. */
   function aisIcon(moving, colour) {

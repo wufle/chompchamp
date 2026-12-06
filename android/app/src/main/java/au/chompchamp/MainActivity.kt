@@ -105,6 +105,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var placesPanel: PlacesPanel
     private lateinit var bagButton: MovableButton
     private lateinit var recButton: MovableButton
+    private lateinit var tracksButton: MovableButton
     private lateinit var ais: Ais
     private lateinit var aisLabel: TextView
     private val boatIcons by lazy { BoatIcons(this) }
@@ -278,6 +279,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val b = bagButton.button
             if (menu.width == 0 || b.width == 0) null
             else (menu.x - b.width - 10 * resources.displayMetrics.density) to menu.y
+        }
+        // Shown while AIS tracks are on the map: clears them all. Until moved, above the bottom buttons in the middle.
+        tracksButton = MovableButton(findViewById(R.id.btnClearTracks), prefs, "ui_tracks")
+        tracksButton.button.setOnClickListener { ais.hideTracks() }
+        tracksButton.defaultAt = {
+            val b = tracksButton.button
+            val parent = b.parent as View
+            if (b.width == 0 || modePanel.height == 0) null
+            else (parent.width - b.width) / 2f to modePanel.y - b.height - 10 * resources.displayMetrics.density
         }
         aisLabel = findViewById(R.id.aisLabel)
         aisLabel.setOnClickListener { showAisInfo() }
@@ -1470,6 +1480,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         b.post { recButton.place(); bagButton.place() }
     }
 
+    /** "Clear AIS tracks": there while any vessel track is on the map, styled like the other buttons. */
+    private fun updateTracksButton() {
+        if (!::tracksButton.isInitialized) return
+        val b = tracksButton.button as TextView
+        val show = ais.trackCount > 0 && layers.isOn(MapOverlay.AIS)
+        val was = b.visibility == View.VISIBLE
+        b.visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        val scale = look.controlScale
+        val key = "${look.controlAlpha} $scale"
+        if (b.tag != key) {
+            b.tag = key
+            b.textSize = 13f * scale
+            b.setTextColor(look.onSurface)
+            b.setTypeface(null, android.graphics.Typeface.BOLD)
+            b.minimumHeight = controlSizePx()
+            b.background = look.surfaceBg(look.controlAlpha, 22f * scale)
+        }
+        if (!was) b.post { tracksButton.place() }
+    }
+
     private fun onRecordTap() {
         if (!recording) { startTrip(null); return }
         val s = track.stats
@@ -1551,7 +1582,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         },
         vectorMin = { look.vectorMin },
         zoom = { map?.cameraPosition?.zoom },
-        onChanged = { if (aisLabel.visibility == View.VISIBLE) aisLabel.text = ais.status() },
+        onChanged = { if (aisLabel.visibility == View.VISIBLE) aisLabel.text = ais.status(); updateTracksButton() },
     )
 
     private fun updateAis() {
@@ -2080,6 +2111,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     "position and size. Which fields are shown, and how they're arranged, stays the same.") {
                     fields.resetLayout()
                     recButton.reset()
+                    tracksButton.reset()
                     if (mode == AppMode.FISH) bagButton.reset()
                     Toast.makeText(this, R.string.layout_reset_done, Toast.LENGTH_SHORT).show()
                 }
@@ -2221,6 +2253,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updateRecordButton()
         recButton.place()
         bagButton.place()
+        updateTracksButton()
+        tracksButton.place()
         fields.applyStyle()
         applyMapUiMargins()
         refreshModePanel()
@@ -2263,6 +2297,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fields.setEditing(on)
         bagButton.setEditing(on)
         recButton.setEditing(on)
+        tracksButton.setEditing(on)
         editBar.visibility = if (on) View.VISIBLE else View.GONE
         // The edit bar sits where the mode pill is.
         modeButton.visibility = if (on) View.GONE else View.VISIBLE

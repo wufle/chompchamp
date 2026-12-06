@@ -22,4 +22,5 @@
     <string name="layers_title">Map layers</string>
     <string name="layers_note">The slider under each layer sets its opacity. No-fishing alerts keep working when zones are hidden. Satellite needs internet (Sentinel-2, about 10 m detail).</string>
     <string name="layout_reset_done">Layout reset</string>
+    <string name="clear_tracks">✕  Clear AIS tracks</string>
 </resources>

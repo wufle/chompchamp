@@ -84,6 +84,21 @@
                 android:letterSpacing="0.04" />
         </LinearLayout>
 
+        <!-- "Clear AIS tracks": only while vessel tracks are on the map. Placed by MovableButton; above the bottom
+             buttons, in the middle, until moved. -->
+        <TextView
+            android:id="@+id/btnClearTracks"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:letterSpacing="0.04"
+            android:text="@string/clear_tracks"
+            android:clickable="true"
+            android:focusable="true"
+            android:visibility="gone" />
+
         <!-- Alerts: no-fishing zone, restricted area, anchor drag. Tap for details. -->
         <TextView
             android:id="@+id/zoneBanner"
