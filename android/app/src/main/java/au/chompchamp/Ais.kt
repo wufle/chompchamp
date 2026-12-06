@@ -304,7 +304,6 @@ class Ais(
     private fun addIcons(s: Style) {
         // addImage replaces an image with the same id, so this also recolours.
         for (moving in listOf(true, false)) for (old in listOf(true, false)) s.addImage(iconId(moving, old), icon(moving, if (old) GREY else colour, dp))
-        s.addImage(HEADING_ICON, icon(true, colour, dp, headingLine = true))
         VectorIcons.add(s, "vec-ais", colour, dp)
     }
 
@@ -336,8 +335,9 @@ class Ais(
                 Feature.fromGeometry(pt(v.pos)).apply {
                     addStringProperty("mmsi", v.mmsi.toString())
                     addStringProperty("name", v.label)
-                    // Turned to its heading, with a heading line, when it sends one; to its course over ground if not.
-                    addStringProperty("icon", if (v.moving && v.heading != null && !old) HEADING_ICON else iconId(v.moving && dir != null, old))
+                    // Turned to its heading when it sends one, to its course over ground if not. No heading line: the
+                    // arrow shows the heading, and a second line beside the dashed vector read as the way it was going.
+                    addStringProperty("icon", iconId(v.moving && dir != null, old))
                     addNumberProperty("rot", if (v.moving) dir ?: 0.0 else 0.0)
                 }
             }))
@@ -360,12 +360,9 @@ class Ais(
 
     private fun iconId(moving: Boolean, old: Boolean) = "ais-" + (if (moving) "move" else "stop") + if (old) "-old" else ""
 
-    /**
-     * Arrow for a moving vessel, dot for a stopped one. [headingLine]: a solid line on from the tip, twice the arrow's length,
-     * as an ECDIS draws an AIS target's heading line (the image grows to hold it, still centred on the vessel).
-     */
-    private fun icon(moving: Boolean, color: Int, dp: Float, headingLine: Boolean = false): Bitmap {
-        val size = ((if (headingLine) 88 else 22) * dp).toInt()
+    /** Arrow for a moving vessel, dot for a stopped one. */
+    private fun icon(moving: Boolean, color: Int, dp: Float): Bitmap {
+        val size = (22 * dp).toInt()
         val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         val m = size / 2f
@@ -376,11 +373,6 @@ class Ais(
         if (moving) {
             val p = Path().apply {
                 moveTo(m, m - 9 * dp); lineTo(m + 6 * dp, m + 8 * dp); lineTo(m, m + 4.5f * dp); lineTo(m - 6 * dp, m + 8 * dp); close()
-            }
-            if (headingLine) {
-                c.drawLine(m, m - 9 * dp, m, m - 43 * dp, edge.apply { strokeWidth = 3.4f * dp })
-                c.drawLine(m, m - 9 * dp, m, m - 43 * dp, Paint(fill).apply { style = Paint.Style.STROKE; strokeWidth = 1.6f * dp })
-                edge.strokeWidth = 1.4f * dp
             }
             c.drawPath(p, fill); c.drawPath(p, edge)
         } else {
@@ -394,7 +386,6 @@ class Ais(
         private const val SOURCE = "ais"
         const val VECTORS = "ais-vector"
         const val VECTOR_MARKS = "ais-vector-marks"
-        private const val HEADING_ICON = "ais-move-heading"
         private const val API = "https://ais.openwaters.io/v1/vessels"
         private const val TICK_MS = 5_000L
         private const val MOVED_MS = 10_000L

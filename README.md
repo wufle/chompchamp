@@ -79,7 +79,7 @@ Also in the ☰ menu:
 - **Vessels (AIS)** (online): nearby boats from volunteer stations. For interest, not collision avoidance.
 - **Velocity vectors:** your boat and AIS vessels show where they'll be in 3, 6, 12 or 30 minutes (Display), drawn as an
   ECDIS draws them: a line along the course over ground with a mark every minute and a bigger one every six; AIS vectors
-  are dashed, and a vessel that sends its heading also gets a heading line.
+  are dashed, and each vessel's arrow points the way its bow does.
 
 | Bag & size limits | Zone details | Zones |
 |:---:|:---:|:---:|

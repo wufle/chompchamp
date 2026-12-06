@@ -57,8 +57,8 @@
     const now = Date.now(), list = aisOn() ? aisVessels(now) : [];
     setData('ais', list.map((v) => {
       const dir = v.heading ?? v.cog, moving = C.vesselMoving(v), old = now - v.seen > AIS_OLD_MS;
-      // Turned to its heading, with a heading line, when it sends one; to its course over ground if not.
-      const icon = moving && v.heading !== null && !old ? 'ais-move-heading' : `ais-${moving && dir !== null ? 'move' : 'stop'}${old ? '-old' : ''}`;
+      // Turned to its heading when it sends one, to its course over ground if not. No heading line (Ais.kt).
+      const icon = `ais-${moving && dir !== null ? 'move' : 'stop'}${old ? '-old' : ''}`;
       return point(v, { mmsi: String(v.mmsi), name: C.vesselLabel(v), icon, rot: moving ? dir ?? 0 : 0 });
     }));
     // Where it will be at the end of the vector time, if it was heard recently.
@@ -76,15 +76,11 @@
   }
   $('aislabel').onclick = () => showAisInfo();
 
-  /** Arrow for a moving vessel, dot for a stopped one. 22 units at 2x. [heading]: a solid line on from the tip, twice the
-   *  arrow's length, as an ECDIS draws an AIS target's heading line (the image grows to hold it, still centred on the vessel). */
-  function aisIcon(moving, colour, heading = false) {
-    const n = heading ? 88 : 22, cv = Object.assign(document.createElement('canvas'), { width: n * 2, height: n * 2 }), c = cv.getContext('2d');
+  /** Arrow for a moving vessel, dot for a stopped one. 22 units at 2x. */
+  function aisIcon(moving, colour) {
+    const n = 22, cv = Object.assign(document.createElement('canvas'), { width: n * 2, height: n * 2 }), c = cv.getContext('2d');
     c.scale(2, 2); c.lineJoin = 'round';
     const m = n / 2;
-    if (heading) {
-      for (const [col, w] of [['#ffffff', 3.4], [colour, 1.6]]) { c.beginPath(); c.moveTo(m, m - 9); c.lineTo(m, m - 43); c.strokeStyle = col; c.lineWidth = w; c.stroke(); }
-    }
     c.beginPath();
     if (moving) { c.moveTo(m, m - 9); c.lineTo(m + 6, m + 8); c.lineTo(m, m + 4.5); c.lineTo(m - 6, m + 8); c.closePath(); } else c.arc(m, m, 4.5, 0, 7);
     c.fillStyle = colour; c.fill(); c.strokeStyle = '#ffffff'; c.lineWidth = 1.4; c.stroke();
@@ -93,11 +89,11 @@
   function addAisIcon(id) {
     if (!map.getStyle()) return;
     if (map.hasImage(id)) map.removeImage(id);
-    map.addImage(id, aisIcon(id.includes('move'), id.endsWith('-old') ? AIS_GREY : aisColour(), id.endsWith('-heading')), { pixelRatio: 2 });
+    map.addImage(id, aisIcon(id.includes('move'), id.endsWith('-old') ? AIS_GREY : aisColour()), { pixelRatio: 2 });
   }
   /** The colour or size changed in Display. */
   function styleAis() {
-    for (const id of ['ais-move', 'ais-stop', 'ais-move-old', 'ais-stop-old', 'ais-move-heading']) if (map.hasImage(id)) addAisIcon(id);
+    for (const id of ['ais-move', 'ais-stop', 'ais-move-old', 'ais-stop-old']) if (map.hasImage(id)) addAisIcon(id);
     for (const id of ['vec-ais-1', 'vec-ais-6']) if (map.hasImage(id)) addVectorIcon(id);
     for (const id of ['ais', 'ais-vector-marks']) if (map.getLayer(id)) map.setLayoutProperty(id, 'icon-size', look().ais_scale);
     if (map.getLayer('ais-vector')) map.setPaintProperty('ais-vector', 'line-color', aisColour());
