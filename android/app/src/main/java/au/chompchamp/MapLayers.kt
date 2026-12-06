@@ -110,6 +110,7 @@ class MapLayers(private val prefs: SharedPreferences) {
             StyleLayer(NavOverlays.CATCH_PHOTOS, Kind.SYMBOL, 1f),
         ),
         MapOverlay.AIS to listOf(
+            StyleLayer(Ais.TRACKS, Kind.LINE, 0.7f),
             StyleLayer(Ais.VECTORS, Kind.LINE, 0.8f),
             StyleLayer(Ais.VECTOR_MARKS, Kind.SYMBOL, 0.8f),
             StyleLayer(Ais.LAYER, Kind.SYMBOL, 1f),

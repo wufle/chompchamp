@@ -76,7 +76,8 @@ Also in the ☰ menu:
 - **Wind, waves & tide:** wind streaks and sea & swell on the map, week charts, and tides worked out on the device
   (EOT20; within ~0.1 m of the Fremantle, Esperance, Port Hedland and Broome gauges). Forecasts download for the area on
   screen and are kept for offline use.
-- **Vessels (AIS)** (online): nearby boats from volunteer stations. For interest, not collision avoidance.
+- **Vessels (AIS)** (online): nearby boats from volunteer stations. Tap one for its details and its track for the last
+  24 hours. For interest, not collision avoidance.
 - **Velocity vectors:** your boat and AIS vessels show where they'll be in 3, 6, 12 or 30 minutes (Display), drawn as an
   ECDIS draws them: a line along the course over ground with a mark every minute and a bigger one every six; AIS vectors
   are dashed, and each vessel's arrow points the way its bow does.

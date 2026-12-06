@@ -226,7 +226,7 @@
       ['anchor', 'Anchor circle', true, [L('anchor-fill', 'fill-opacity', 0.12), L('anchor-line', 'line-opacity', 1)]],
     ]],
     ['Live (needs internet)', [['wind', 'Wind (forecast)', false, []], ['waves', 'Waves (forecast)', false, []],
-      ['ais', 'Vessels (AIS)', false, [L('ais-vector', 'line-opacity', 0.8), L('ais-vector-marks', 'icon-opacity', 0.8), L('ais', 'icon-opacity', 1), L('ais', 'text-opacity', 1)]]]],
+      ['ais', 'Vessels (AIS)', false, [L('ais-track', 'line-opacity', 0.7), L('ais-vector', 'line-opacity', 0.8), L('ais-vector-marks', 'icon-opacity', 0.8), L('ais', 'icon-opacity', 1), L('ais', 'text-opacity', 1)]]]],
   ];
   const layerState = (key, def) => ({ on: def, pct: 100, ...(state.layers[key] || {}) });
 
@@ -293,7 +293,7 @@
     }
     s.sources.hazards = { type: 'geojson', data: DATA.hazards, attribution: 'Marks © WA Department of Transport (CC BY 4.0), © OpenStreetMap contributors' };
     s.sources.places = { type: 'geojson', data: DATA.places, attribution: 'Places © OpenStreetMap contributors, boat ramps © WA Department of Transport (CC BY 4.0)' };
-    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector', 'ais-vector-marks', 'own-vector', 'own-vector-marks', 'measure-line', 'measure-ring', 'measure-ends', 'measure-label']) {
+    for (const k of ['track', 'trip', 'trip-dots', 'route-line', 'route-mid', 'route-wpts', 'nav-line', 'drift', 'drift-end', 'marks', 'issue', 'place-hit', 'catches', 'anchor', 'boat', 'boat-acc', 'ais', 'ais-vector', 'ais-vector-marks', 'ais-track', 'own-vector', 'own-vector-marks', 'measure-line', 'measure-ring', 'measure-ends', 'measure-label']) {
       s.sources[k] = { type: 'geojson', data: fc([]) };
     }
     const halo = { 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 };
@@ -338,6 +338,7 @@
       { id: 'marks', type: 'circle', source: 'marks', paint: { 'circle-radius': 7, 'circle-color': ['to-color', ['get', 'color'], '#fdd835'], 'circle-stroke-color': '#4e342e', 'circle-stroke-width': 2 } },
       { id: 'marks-label', type: 'symbol', source: 'marks', layout: { 'text-field': ['get', 'name'], 'text-font': FONT, 'text-size': 11,
         'text-offset': [0, 1.5] }, paint: { 'text-color': '#4e342e', ...halo } },
+      { id: 'ais-track', type: 'line', source: 'ais-track', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': aisColour(), 'line-width': 2, 'line-opacity': 0.7 } },
       // ECDIS (IEC 62288): an AIS target's velocity vector is dashed, with the same time marks as your boat's.
       { id: 'ais-vector', type: 'line', source: 'ais-vector', paint: { 'line-color': aisColour(), 'line-width': 1.5, 'line-opacity': 0.8, 'line-dasharray': [3, 2] } },
       { id: 'ais-vector-marks', type: 'symbol', source: 'ais-vector-marks', layout: { 'icon-image': ['get', 'icon'], 'icon-rotate': ['to-number', ['get', 'rot']], 'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': Lk.ais_scale }, paint: { 'icon-opacity': 0.8 } },

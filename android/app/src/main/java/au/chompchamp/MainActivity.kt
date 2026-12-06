@@ -1578,15 +1578,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
             "Open Waters AIS https://openwaters.io/ais/\n" +
                 if (v.source == "aisstream") "Received by aisstream.io" else "Data: AISHub contributors https://www.aishub.net",
         )
-        showLinkDialog(v.label, lines.joinToString("\n"))
+        // Its track for the last 24 hours, fetched when asked for and kept only while it's on the map (AISHub's terms).
+        val shown = ais.hasTrack(v.mmsi)
+        showLinkDialog(v.label, lines.joinToString("\n"), if (shown) "Hide track" else "Show track (24 h)") {
+            if (shown) { ais.hideTrack(v.mmsi); return@showLinkDialog }
+            Toast.makeText(this, "Loading the track…", Toast.LENGTH_SHORT).show()
+            ais.showTrack(v.mmsi) { problem -> problem?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() } }
+        }
     }
 
     private fun showAisInfo() = showLinkDialog("Vessels (AIS)",
         "Boats that transmit AIS, picked up by volunteer shore stations and passed on over the internet. Positions run a minute " +
             "or more behind, and boats without AIS or out of range of a station aren't shown.\n\n" +
-            "Arrow: moving (the line shows 6 minutes ahead). Dot: stopped. Grey: not heard for 10 minutes. " +
+            "Arrow: moving, pointing the way its bow does; the dashed line shows where it will be at the end of the vector time " +
+            "(Display). Dot: stopped. Grey: not heard for 10 minutes. Tap a vessel for its details and its track for the last 24 hours. " +
             "Change how long they stay in Settings, the size in Display and the opacity in Layers.\n\n" +
-            "Open Waters AIS https://openwaters.io/ais/\nData: AISHub contributors https://www.aishub.net\naisstream.io https://aisstream.io")
+            "Open Waters AIS https://openwaters.io/ais/\nData: AISHub contributors https://www.aishub.net\naisstream.io https://aisstream.io",
+        if (ais.trackCount > 0) "Hide tracks" else null) { ais.hideTracks() }
 
     // =========================================================================
     // Map interaction
@@ -1713,7 +1721,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .show()
     }
 
-    private fun showLinkDialog(title: String, body: String) {
+    /** [action]: a second button, beside OK. */
+    private fun showLinkDialog(title: String, body: String, action: String? = null, onAction: () -> Unit = {}) {
         val pad = (24 * resources.displayMetrics.density).toInt()
         val text = TextView(this).apply {
             setText(body)
@@ -1724,6 +1733,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
         MaterialAlertDialogBuilder(this).setTitle(title)
             .setView(ScrollView(this).apply { addView(text) })
+            .apply { if (action != null) setNeutralButton(action) { _, _ -> onAction() } }
             .setPositiveButton(android.R.string.ok, null).show()
     }
 

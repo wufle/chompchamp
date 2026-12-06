@@ -1422,6 +1422,28 @@ const Core = (() => {
     }
     return out;
   }
+  /** A vessel's track from Open Waters (/v1/vessels/{mmsi}/track, the last 24 hours): stretches of positions, cut where it
+   *  went unheard (`breaks`), and the times of the first and last. Shown while asked for, never kept (AISHub's terms). */
+  function parseTrack(json) {
+    const g = json && json.geometry, p = (json && json.properties) || {};
+    const coords = !g ? [] : g.type === 'LineString' ? g.coordinates : g.type === 'Point' ? [g.coordinates] : [];
+    const breaks = new Set((Array.isArray(p.breaks) ? p.breaks : []).map(Number)), parts = [];
+    (coords || []).forEach((c, i) => {
+      const lon = Number(c && c[0]), lat = Number(c && c[1]);
+      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) return;
+      if (!parts.length || breaks.has(i)) parts.push([]);
+      parts[parts.length - 1].push({ lat, lon });
+    });
+    const time = (i) => { const t = Array.isArray(p.times) ? Date.parse(p.times[i]) : NaN; return isFinite(t) ? t : null; };
+    return { parts: parts.filter((x) => x.length), start: time(0), end: time(coords ? coords.length - 1 : 0) };
+  }
+  /** The lines to draw for a track: its stretches, the last carried on to where the vessel is now if that was heard after the
+   *  track ends, not long after, and not far off (else it went unheard in between). */
+  function trackLines(track, v) {
+    const parts = track.parts.map((x) => x.slice()), last = parts[parts.length - 1];
+    if (v && last && track.end !== null && v.seen > track.end && v.seen - track.end < 30 * 60000 && distanceNm(last[last.length - 1], v) < 5) last.push({ lat: v.lat, lon: v.lon });
+    return parts.filter((x) => x.length >= 2);
+  }
   const vesselLabel = (v) => v.name || `MMSI ${v.mmsi}`;
   const vesselMoving = (v) => (v.sog || 0) >= 0.5;
   /** AIS ship type codes (ITU-R M.1371). */
@@ -1452,6 +1474,6 @@ const Core = (() => {
     Units, UNIT_CHOICES, windBudgetWait, alongTrackNm, destination, Vectors, fieldNm, fmtXte, fmtClock, fromBoat, Measure, Navigator, DriftTracker, TripStats, splitTrack, trackSpeeds, addTrackPoint,
     tripOf, cleanTrip, tripAvg, tripDuration, encodeTrip, decodeTrip, catchesIn, archiveTrack, tripGpx, speedCsv, dayLabel, TRACK_MAX, GAP_MS,
     windGrid, windFits, parseWindGrid, windEnd, windCovers, windAt, wavesAt, waveFrame, windFrame, windShort, wavesShort, WAVE_KEYS, scaleBar,
-    parseVessels, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };
+    parseVessels, parseTrack, trackLines, vesselLabel, vesselMoving, vesselType, vesselStatus, aisClip, aisPad, aisContains };
 })();
 if (typeof globalThis !== 'undefined') globalThis.ChompCore = Core;

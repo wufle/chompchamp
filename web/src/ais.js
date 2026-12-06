@@ -3,7 +3,10 @@
   // stored or exported (AISHub's terms). A browser can't set its own User-Agent, so requests can't carry the app's.
   const AIS_API = 'https://ais.openwaters.io/v1/vessels';
   const AIS_OLD_MS = 10 * 60000, AIS_GREY = '#78909C';
-  const ais = { all: [], fetched: null, lastTry: 0, failures: 0, busy: false, lastOk: 0, timer: 0, running: false };
+  const ais = { all: [], fetched: null, lastTry: 0, failures: 0, busy: false, lastOk: 0, timer: 0, running: false,
+    // Tracks asked for from a vessel's details: mmsi → { track, at }. In memory while shown, never saved (AISHub's terms).
+    tracks: new Map(), trackBusy: false };
+  const AIS_TRACK_EVERY_MS = 5 * 60000;
   const aisOn = () => layerState('ais', false).on;
   const aisVessels = (now = Date.now()) => ais.all.filter((v) => now - v.seen <= setting('ais_age') * 60000);
 
@@ -14,6 +17,7 @@
     if (!on) {
       clearTimeout(ais.timer);
       Object.assign(ais, { all: [], fetched: null, lastTry: 0, failures: 0, lastOk: 0, running: false });
+      ais.tracks.clear();
       drawAis();
       return;
     }
@@ -22,7 +26,7 @@
   function aisTick() {
     clearTimeout(ais.timer);
     if (!aisOn()) { ais.running = false; return; }
-    if (document.visibilityState === 'visible') aisFetch();
+    if (document.visibilityState === 'visible') { aisFetch(); aisRefreshTracks(); }
     drawAis();
     ais.timer = setTimeout(aisTick, 5000);
   }
@@ -53,6 +57,29 @@
     })();
   }
 
+  /** The last 24 hours of a vessel's track (Ais.showTrack); throws a message to show. */
+  async function aisTrack(mmsi) {
+    let r;
+    try { r = await fetch(`${AIS_API}/${mmsi}/track`, { referrerPolicy: 'no-referrer', credentials: 'omit' }); } catch (e) { throw new Error("Couldn't load the track. It needs the internet."); }
+    if (r.status !== 200) throw new Error("Couldn't load the track. It needs the internet.");
+    const t = C.parseTrack(JSON.parse(await r.text()));
+    if (!t.parts.length) throw new Error('No track was heard for this vessel in the last 24 hours.');
+    return t;
+  }
+  async function aisShowTrack(mmsi) {
+    snack('Loading the track…');
+    try { const track = await aisTrack(mmsi); if (aisOn()) { ais.tracks.set(mmsi, { track, at: Date.now() }); drawAis(); } } catch (e) { snack(e.message); }
+  }
+  /** Fetch shown tracks again every few minutes, one at a time, so they keep up with the vessel. */
+  function aisRefreshTracks() {
+    if (ais.trackBusy) return;
+    const now = Date.now(), due = [...ais.tracks].find(([, t]) => now - t.at > AIS_TRACK_EVERY_MS);
+    if (!due) return;
+    const [mmsi, t] = due;
+    t.at = now;   // not again for a while, even if this fails
+    ais.trackBusy = true;
+    aisTrack(mmsi).then((track) => { if (ais.tracks.has(mmsi)) { ais.tracks.set(mmsi, { track, at: now }); drawAis(); } }, () => {}).finally(() => { ais.trackBusy = false; });
+  }
   function drawAis() {
     const now = Date.now(), list = aisOn() ? aisVessels(now) : [];
     setData('ais', list.map((v) => {
@@ -66,6 +93,9 @@
       .map((v) => [C.Vectors.of(v, v.cog, v.sog, vectorMin(), z), v.cog]).filter(([x]) => x);
     setData('ais-vector', vecs.map(([x]) => line([x.from, x.to])));
     setData('ais-vector-marks', vecs.flatMap(([x, cog]) => vectorMarks(x, cog, 'vec-ais', false)));
+    // Tracks asked for, until hidden (or the layer is switched off), joined on to the vessel while it's on the map.
+    const byMmsi = new Map(list.map((v) => [v.mmsi, v]));
+    setData('ais-track', [...ais.tracks].flatMap(([mmsi, t]) => C.trackLines(t.track, byMmsi.get(mmsi)).map((pts) => line(pts))));
     $('aislabel').textContent = aisStatus();
   }
   /** A short line by the map, with the credit AISHub asks to see next to its data. */
@@ -96,7 +126,7 @@
     for (const id of ['ais-move', 'ais-stop', 'ais-move-old', 'ais-stop-old']) if (map.hasImage(id)) addAisIcon(id);
     for (const id of ['vec-ais-1', 'vec-ais-6']) if (map.hasImage(id)) addVectorIcon(id);
     for (const id of ['ais', 'ais-vector-marks']) if (map.getLayer(id)) map.setLayoutProperty(id, 'icon-size', look().ais_scale);
-    if (map.getLayer('ais-vector')) map.setPaintProperty('ais-vector', 'line-color', aisColour());
+    for (const id of ['ais-vector', 'ais-track']) if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', aisColour());
   }
 
   function showVessel(v) {
@@ -108,13 +138,22 @@
       b ? C.fromBoat(b, v) : null, v.destination ? `Destination: ${v.destination}` : null,
       [`MMSI ${v.mmsi}`, v.callsign || null, v.flag || null].filter(Boolean).join(' · '), C.fmtPos(v)].filter(Boolean);
     const link = (text, href) => el('a.link', { href, target: '_blank', rel: 'noopener noreferrer' }, text);
+    // Its track for the last 24 hours, fetched when asked for and kept only while it's on the map (AISHub's terms).
+    const shown = ais.tracks.has(v.mmsi);
     dialog(C.vesselLabel(v), [el('p.msg', {}, lines.join('\n')), link('Open Waters AIS', 'https://openwaters.io/ais/'), el('br', {}),
-      v.source === 'aisstream' ? link('Received by aisstream.io', 'https://aisstream.io') : link('Data: AISHub contributors', 'https://www.aishub.net')]);
+      v.source === 'aisstream' ? link('Received by aisstream.io', 'https://aisstream.io') : link('Data: AISHub contributors', 'https://www.aishub.net')],
+    [[shown ? 'Hide track' : 'Show track (24 h)', 'track', 'neutral'], ['OK', true, 'primary']]).then((a) => {
+      if (a !== 'track') return;
+      if (shown) { ais.tracks.delete(v.mmsi); drawAis(); } else aisShowTrack(v.mmsi);
+    });
   }
   function showAisInfo() {
     const link = (text, href) => [el('a.link', { href, target: '_blank', rel: 'noopener noreferrer' }, text), el('br', {})];
     dialog('Vessels (AIS)', ['Boats that transmit AIS, picked up by volunteer shore stations and passed on over the internet. Positions run a minute ' +
       "or more behind, and boats without AIS or out of range of a station aren't shown.",
-    'Arrow: moving (the line shows 6 minutes ahead). Dot: stopped. Grey: not heard for 10 minutes. Change how long they stay in Settings, the size in Display and the opacity in Layers.',
-    ...link('Open Waters AIS', 'https://openwaters.io/ais/'), ...link('Data: AISHub contributors', 'https://www.aishub.net'), ...link('aisstream.io', 'https://aisstream.io')]);
+    'Arrow: moving, pointing the way its bow does; the dashed line shows where it will be at the end of the vector time (Display). Dot: stopped. ' +
+      'Grey: not heard for 10 minutes. Tap a vessel for its details and its track for the last 24 hours. ' +
+      'Change how long they stay in Settings, the size in Display and the opacity in Layers.',
+    ...link('Open Waters AIS', 'https://openwaters.io/ais/'), ...link('Data: AISHub contributors', 'https://www.aishub.net'), ...link('aisstream.io', 'https://aisstream.io')],
+    [...(ais.tracks.size ? [['Hide tracks', 'hide', 'neutral']] : []), ['OK', true, 'primary']]).then((a) => { if (a === 'hide') { ais.tracks.clear(); drawAis(); } });
   }

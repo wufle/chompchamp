@@ -267,6 +267,15 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(vs[0].name, 'SVITZER'); assert.equal(vs[0].seen, Date.UTC(2026, 10, 28, 7, 50, 11)); assert.equal(C.vesselType(vs[0].type), 'Tug');
   assert.ok(C.vesselMoving(vs[0])); assert.equal(vs[1].sog, null); assert.equal(vs[1].heading, null); assert.equal(C.vesselLabel(vs[1]), 'MMSI 3');
   assert.throws(() => C.parseVessels({}));
+  // A track (Open Waters /v1/vessels/{mmsi}/track): cut at the breaks, joined on to where the vessel is now.
+  const tr = C.parseTrack({ type: 'Feature', geometry: { type: 'LineString', coordinates: [[115.7, -32.1], [115.71, -32.1], [115.72, -32.1], [115.73, -32.1], [999, 0]] },
+    properties: { breaks: [2], times: ['2026-12-06T02:00:00Z', '2026-12-06T02:05:00Z', '2026-12-06T04:00:00Z', '2026-12-06T04:05:00Z', '2026-12-06T04:10:00Z'] } });
+  assert.deepEqual(tr.parts.map((x) => x.length), [2, 2]); assert.equal(tr.start, Date.UTC(2026, 11, 6, 2)); assert.equal(tr.end, Date.UTC(2026, 11, 6, 4, 10));
+  const here = { lat: -32.1, lon: 115.74 };
+  assert.equal(C.trackLines(tr, { ...here, seen: tr.end + 60000 })[1].length, 3);
+  assert.equal(C.trackLines(tr, { ...here, seen: tr.end + 3600000 })[1].length, 2);   // unheard for an hour: not joined
+  assert.equal(C.trackLines(tr, { ...here, seen: tr.end - 1 })[1].length, 2);
+  assert.deepEqual(C.parseTrack({ type: 'Feature', geometry: null, properties: {} }).parts, []);
   const big = C.aisPad({ s: -40, w: 100, n: -20, e: 130 });
   assert.ok(big.n - big.s <= 9 + 1e-9 && big.e - big.w <= 9 + 1e-9);
   const box = C.aisPad({ s: -32.2, w: 115.5, n: -32, e: 115.8 });
