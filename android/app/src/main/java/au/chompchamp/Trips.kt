@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 class TripStats {
     var distanceNm = 0.0
         private set
-    /** Time and distance while under way (over [MOVING_KN]); gaps in the recording don't count. */
+    /** Time and distance while running (over [MOVING_KN], so drifting while fishing is left out); gaps in the recording don't count. */
     var movingMs = 0L
         private set
     var movingNm = 0.0
@@ -50,7 +50,7 @@ class TripStats {
     }
 
     companion object {
-        const val MOVING_KN = 0.7
+        const val MOVING_KN = 4.0
         const val MAX_KN = 80.0
         const val JUMP_NM = 5.0
         const val GAP_MS = 10 * 60_000L
@@ -249,10 +249,12 @@ class TripLog(dir: File) {
 
     fun rename(id: String, name: String) { trip(id)?.name = name; saveIndex() }
 
-    fun delete(id: String) {
-        trips.removeAll { it.id == id }
+    fun delete(id: String) = delete(setOf(id))
+
+    fun delete(ids: Set<String>) {
+        trips.removeAll { it.id in ids }
         saveIndex()
-        pointsFile(id).delete()
+        ids.forEach { pointsFile(it).delete() }
     }
 
     fun clear() {

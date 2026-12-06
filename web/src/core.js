@@ -1095,7 +1095,7 @@ const Core = (() => {
   }
 
   // ---- Trips.kt: track points { lat, lon, t, sog } (sog kn, -1 unknown), stats, trips --------------------------
-  const MOVING_KN = 0.7, MAX_KN = 80, JUMP_NM = 5, GAP_MS = 10 * 60000, HOLD_MS = 120000, TRACK_MAX = 50000, SLACK_MS = 3600000, MIN_EXTENT_M = 200;
+  const MOVING_KN = 4, MAX_KN = 80, JUMP_NM = 5, GAP_MS = 10 * 60000, HOLD_MS = 120000, TRACK_MAX = 50000, SLACK_MS = 3600000, MIN_EXTENT_M = 200;
   class TripStats {
     constructor() { this.distanceNm = 0; this.movingMs = 0; this.movingNm = 0; this.maxKn = 0; this.start = 0; this.end = 0; this.last = null; }
     get durationMs() { return this.start > 0 && this.end > this.start ? this.end - this.start : 0; }

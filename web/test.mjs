@@ -199,6 +199,11 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.ok(C.addTrackPoint(pts.slice(), { lat: -32.019, lon: 115 }, 1e12 + 190000 + 120000, 0, 10));   // stopped: repeated every 2 min
   const st = C.TripStats.of(pts);
   near(st.distanceNm, 19 * 0.06, 0.01); assert.equal(st.maxKn, 6);
+  // Running at 12 kn for 10 minutes, then drifting at 2 kn while fishing: only the running counts towards the average.
+  const run = [];
+  for (let i = 0; i <= 120; i++) { const kn = i <= 60 ? 12 : 2, prev = run[run.length - 1]; run.push({ lat: (prev ? prev.lat : -32) - kn / 360 / 60, lon: 115, t: 1e12 + i * 10000, sog: kn }); }
+  const rs = C.TripStats.of(run);
+  assert.equal(rs.movingMs, 600000); near(rs.avgMovingKn, 12, 0.05);
   const enc = C.encodeTrip(pts), dec = C.decodeTrip(enc);
   assert.equal(dec.length, pts.length); assert.equal(dec[5].t, pts[5].t); assert.equal(dec[5].sog, 6); near(dec[5].lat, pts[5].lat, 1e-6);
   assert.equal(C.decodeTrip('-32,115,5,;bad;-32.1,115,10,30')[1].sog, 3);

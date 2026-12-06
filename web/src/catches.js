@@ -184,16 +184,38 @@
   // ---- Trips & catches panel ------------------------------------------------------------------------------------------------------
   const TRIPS = 'Trips & catches';
   let showOlder = false;
+  /** Ids of the saved trips picked for a bulk delete: press and hold one to start, tap others to add or drop them. */
+  const selectedTrips = new Set();
+  let tripsReshow = false;   // showing the panel again over itself: its onClose then mustn't drop the selection
+  const toggleTrip = (id) => { if (!selectedTrips.delete(id)) selectedTrips.add(id); showTrips(); };
   const refreshTrips = () => { if (panel.current === TRIPS) showTrips(); };
   const nCatches = (n) => `${n} catch${n === 1 ? '' : 'es'}`;
   const dur = (ms) => C.fmtDuration(ms / 3600000);
   const clock = (t) => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
   function summary(start, end, duration, dist, avg, max, n) {
     const first = start > 0 ? `${clock(start)} to ${C.fmtClock(end)} · ${dur(duration)}\n` : '';
-    const speeds = [avg !== null ? `average ${C.Units.speedText(avg)} under way` : null, max > 0 ? `top ${C.Units.speedText(max)}` : null].filter(Boolean).join(' · ');
+    const speeds = [avg !== null ? `average ${C.Units.speedText(avg)} running` : null, max > 0 ? `top ${C.Units.speedText(max)}` : null].filter(Boolean).join(' · ');
     return first + C.fmtNm(dist) + (speeds ? `\n${speeds}` : '') + (n > 0 ? `\n${nCatches(n)} logged` : '');
   }
+  /** "2 selected  (All) (Delete) (Cancel)", above the list while trips are selected. */
+  function selectionBar() {
+    const pill = (label, fn) => el('button.pill', { type: 'button', onclick: fn }, label);
+    return el('div.selbar', {}, el('span.lbl', {}, `${selectedTrips.size} selected`),
+      selectedTrips.size < state.trips.length ? pill('All', () => { showOlder = true; state.trips.forEach((t) => selectedTrips.add(t.id)); showTrips(); }) : '',
+      pill('Delete', deleteSelectedTrips), pill('Cancel', () => { selectedTrips.clear(); showTrips(); }));
+  }
+  async function deleteSelectedTrips() {
+    const ids = [...selectedTrips];
+    const what = ids.length === 1 ? `"${state.trips.find((t) => t.id === ids[0])?.name}" and its track` : `${ids.length} trips and their tracks`;
+    if (!(await confirmBox(null, `Delete ${what}? This can't be undone. Catches are kept.`, 'Delete'))) return;
+    ids.forEach(deleteTrip);
+    selectedTrips.clear();
+    showTrips();
+  }
   function showTrips() {
+    const ids = new Set(state.trips.map((t) => t.id));
+    for (const id of [...selectedTrips]) if (!ids.has(id)) selectedTrips.delete(id);
+    tripsReshow = panel.isOpen && panel.current === TRIPS;
     panel.show(TRIPS, (rows) => {
       const s = trackStats();
       if (state.recording) {
@@ -217,7 +239,8 @@
       for (const t of list) {
         const n = catchesOf(t).length;
         const line2 = [t.start > 0 ? `${C.fmtClock(t.start)}–${C.fmtClock(t.end)}` : null, C.tripDuration(t) > 0 ? dur(C.tripDuration(t)) : null, n ? nCatches(n) : null].filter(Boolean).join(' · ');
-        rows.actionRow(line2 ? `${t.name}\n${line2}` : t.name, C.fmtNm(t.nm), () => showTripDetails(t));
+        rows.actionRow(line2 ? `${t.name}\n${line2}` : t.name, C.fmtNm(t.nm), () => { if (selectedTrips.size) toggleTrip(t.id); else showTripDetails(t); },
+          { selected: selectedTrips.has(t.id), onHold: () => toggleTrip(t.id) });
       }
       if (list.length < state.trips.length) rows.actionRow('Older trips', String(state.trips.length - list.length), () => { showOlder = true; showTrips(); });
       rows.section('Catch log');
@@ -229,10 +252,12 @@
         rows.note(`${state.trips.length} trips · ${C.fmtNm(state.trips.reduce((a, t) => a + t.nm, 0))} · ${Math.floor(state.trips.reduce((a, t) => a + C.tripDuration(t), 0) / 3600000)} h · ` +
           `top speed ${C.Units.speedText(Math.max(...state.trips.map((t) => t.maxKn)))}\n${nCatches(fish)} (fish), ${rel} released`);
       }
+      if (state.trips.length > 1 && !selectedTrips.size) rows.note(`${TOUCH ? 'Press and hold' : 'Right-click'} a trip to select several, then delete them together.`);
       rows.note('Recording starts when you tap Record, start a route, or mark a catch (Settings: Start recording a trip). While it records, a red light at the ' +
         'top left of the map slowly flashes, with the time; press and hold it to stop. A trip left with no GPS for longer than the break in Settings is saved and stopped by itself. ' +
         (IOS ? 'iOS stops the GPS when the phone locks or you switch apps, so keep the planner open with the screen on.' : 'The GPS only works while this page is open.'));
-    });
+    }, { onClose: () => { if (!tripsReshow) selectedTrips.clear(); }, header: selectedTrips.size ? selectionBar() : null });
+    tripsReshow = false;
   }
   /** [t] null = the trip in progress. */
   function showTripDetails(t) {
@@ -241,7 +266,9 @@
     panel.show(t ? t.name : 'This trip', (rows) => {
       if (!t) { const s = C.TripStats.of(points); rows.note(summary(s.start, s.end, s.durationMs, s.distanceNm, s.avgMovingKn, s.maxKn, fish.length)); }
       else {
-        rows.note(summary(t.start, t.end, C.tripDuration(t), t.nm, C.tripAvg(t), t.maxKn, fish.length));
+        // Worked out again from the track, so trips saved before the running speed changed agree.
+        const avg = points.length >= 2 ? C.TripStats.of(points).avgMovingKn : C.tripAvg(t);
+        rows.note(summary(t.start, t.end, C.tripDuration(t), t.nm, avg, t.maxKn, fish.length));
         if (!layerState('saved_trip', true).on) rows.note("Saved trip is switched off in Layers, so it isn't showing on the map.");
       }
       const chart = speedChart(points, (i) => {

@@ -134,8 +134,15 @@
       text: (text) => add(el('p.ptext', {}, text)),
       view: (n) => add(n),
       button: (text, fn) => add(el('button.tb.pbtn', { type: 'button', onclick: fn }, text)),
-      /** Label ........ (value). The whole row is a button. */
-      actionRow: (label, value, fn) => add(el('button.arow', { type: 'button', onclick: fn }, el('span.lbl', {}, label), value !== null && value !== '' ? el('span.pill', {}, value) : '')),
+      /** Label ........ (value). The whole row is a button. A [selected] row is tinted, with its value filled and ticked;
+       *  [onHold] runs on a press and hold (or a right-click). */
+      actionRow(label, value, fn, { selected = false, onHold = null } = {}) {
+        const shown = selected ? `✓  ${value}` : value;
+        const b = add(el('button.arow', { type: 'button', onclick: fn }, el('span.lbl', {}, label), shown !== null && shown !== '' ? el('span.pill', {}, shown) : ''));
+        if (selected) { b.classList.add('sel'); b.setAttribute('aria-pressed', 'true'); }
+        if (onHold) holdable(b, onHold);
+        return b;
+      },
       /** [switch] ● Name ....... 12 ›   The switch shows or hides it; the rest of the row opens it. */
       groupRow: (name, count, color, checked, onChecked, onOpen) => add(el('div.grow-row', {},
         toggle(checked, onChecked, `Show ${name} on the map`),
@@ -155,6 +162,21 @@
         return sl;
       },
     };
+  }
+  /** Press and hold [n] (or right-click it) to run [fn] instead of its click. [fn] usually redraws the panel, so the click
+   *  that follows the hold lands on a new row: it's swallowed for the whole page, not just for [n]. */
+  const rowPress = { down: false, held: false, swallowUntil: 0 };
+  addEventListener('pointerdown', () => { rowPress.down = true; rowPress.held = false; }, true);
+  for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { if (rowPress.held) rowPress.swallowUntil = Date.now() + 400; rowPress.down = false; rowPress.held = false; }, true);
+  addEventListener('click', (e) => { if (Date.now() < rowPress.swallowUntil) { rowPress.swallowUntil = 0; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+  function holdable(n, fn) {
+    let timer = 0, x = 0, y = 0;
+    const hold = () => { rowPress.held = rowPress.down; if (navigator.vibrate) navigator.vibrate(20); fn(); };
+    n.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; x = e.clientX; y = e.clientY; clearTimeout(timer); timer = setTimeout(hold, 500); });
+    n.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) clearTimeout(timer); });
+    for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) n.addEventListener(ev, () => clearTimeout(timer));
+    // A long press on Android also fires contextmenu: only the first of the two counts.
+    n.addEventListener('contextmenu', (e) => { e.preventDefault(); clearTimeout(timer); if (!rowPress.held) hold(); });
   }
   /** The filled part of a slider's track. */
   function paintSlider(sl) { const min = Number(sl.min) || 0, max = Number(sl.max) || 100; sl.style.setProperty('--p', `${((Number(sl.value) - min) / (max - min || 1)) * 100}%`); return sl; }

@@ -27,6 +27,7 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
     private val ctx = host.context
     private val dp = ctx.resources.displayMetrics.density
     private var onClose: (() -> Unit)? = null
+    private var scroll: ScrollView? = null
 
     /** Title of the panel on screen, or null. */
     var current: String? = null
@@ -39,8 +40,9 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
     /** Told when a panel opens or closes, so controls it would cover can step aside. */
     var onOpenChanged: ((Boolean) -> Unit)? = null
 
-    /** [header] stays above the scrolling rows. */
+    /** [header] stays above the scrolling rows. Showing the panel that's open again keeps its place in the list. */
     fun show(title: String, build: (Rows) -> Unit, onClose: (() -> Unit)? = null, header: View? = null) {
+        val keepScroll = if (isOpen && current == title) scroll?.scrollY ?: 0 else 0
         this.onClose?.invoke()   // whatever was open before
         this.onClose = onClose
         current = title
@@ -90,6 +92,8 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
         }
         scroll.addView(content)
         card.addView(scroll)
+        this.scroll = scroll
+        if (keepScroll > 0) scroll.post { scroll.scrollTo(0, keepScroll) }
 
         val maxW = (480 * dp).toInt()
         val width = if (ctx.resources.displayMetrics.widthPixels > maxW + 16 * dp) maxW
@@ -103,6 +107,7 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
     fun hide() {
         if (!isOpen) return
         current = null
+        scroll = null
         host.visibility = View.GONE
         host.removeAllViews()
         onClose?.invoke()
@@ -192,8 +197,8 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
             parent.addView(row)
         }
 
-        /** Label ............ (value)  The whole row is tappable. */
-        fun actionRow(label: String, value: String, onClick: () -> Unit) {
+        /** Label ............ (value)  The whole row is tappable. A [selected] row is tinted, with its value filled and ticked. */
+        fun actionRow(label: String, value: String, selected: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
             val row = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -202,7 +207,9 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
                     ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, this, true)
                     ContextCompat.getDrawable(ctx, resourceId)
                 }
+                if (selected) foreground = look.surfaceBg(0.16f, 8f, look.accent)
                 setOnClickListener { onClick() }
+                if (onLongClick != null) setOnLongClickListener { onLongClick(); true }
             }
             row.addView(TextView(ctx).apply {
                 text = label
@@ -213,12 +220,12 @@ class SettingsPanel(private val host: FrameLayout, private val look: Appearance)
                 setPadding(0, 0, (10 * dp).toInt(), 0)
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             row.addView(TextView(ctx).apply {
-                text = value
+                text = if (selected) "✓  $value" else value
                 textSize = 13f
-                setTextColor(look.accent)
+                setTextColor(if (selected) look.surface else look.accent)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 maxLines = 1
-                background = look.pillBg()
+                background = if (selected) look.surfaceBg(1f, 14f, look.accent) else look.pillBg()
                 setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             parent.addView(row)

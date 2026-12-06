@@ -116,6 +116,12 @@ h3.sec { font-size: 11px; font-weight: 400; letter-spacing: .1em; text-transform
 .arow { display: flex; align-items: center; width: 100%; min-height: 44px; border: 0; background: none; color: var(--on); text-align: left; padding: 4px 0; font-size: 14px; border-radius: 4px; }
 .arow:hover, .gopen:hover, .srow2:hover { background: #ffffff0c; }
 .arow .lbl { flex: 1; padding-right: 10px; white-space: pre-line; }
+.arow { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.arow.sel, .arow.sel:hover { background: #8EC1E629; border-radius: 8px; }
+.arow.sel .pill { background: var(--accent); color: var(--surface); border-color: var(--accent); }
+.selbar { display: flex; align-items: center; gap: 8px; padding: 2px 8px 6px 0; }
+.selbar .lbl { flex: 1; font-size: 14px; }
+.selbar .pill { cursor: pointer; }
 .pill { color: var(--accent); background: #8EC1E624; border: 1px solid #8EC1E666; border-radius: 14px; padding: 4px 12px; font-weight: 700; font-size: 13px; white-space: nowrap; }
 .srow { display: flex; align-items: center; min-height: 44px; gap: 2px; }
 .crow { gap: 6px; }
