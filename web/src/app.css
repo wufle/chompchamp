@@ -53,8 +53,8 @@ button { cursor: pointer; }
 #rec.on { color: var(--muted); font-weight: 400; }
 #rec.on .dot { background: var(--danger-text); animation: pulse 1.4s ease-in-out infinite alternate; }
 @keyframes pulse { to { opacity: .15; } }
-/* While AIS tracks are on the map (activity_main.xml btnClearTracks): above the bottom buttons, in the middle. */
-#cleartracks { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--btn) + 40px); min-height: var(--btn);
+/* While AIS tracks are on the map (activity_main.xml btnClearTracks): in the middle, above the bottom buttons and the AIS credit. */
+#cleartracks { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 18px * var(--cs) + 50px); min-height: var(--btn);
   border-radius: calc(22px * var(--cs)); border: 0; background: var(--bg); padding: 0 16px; color: var(--on); font-size: calc(13px * var(--cs));
   font-weight: 700; letter-spacing: .04em; white-space: pre; }
 #rec.editing, #btn-bag.editing { outline: 2px dashed var(--accent); outline-offset: -2px; }

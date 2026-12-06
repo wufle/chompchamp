@@ -280,14 +280,18 @@ class MainActivity : AppCompatActivity(), LocationListener {
             if (menu.width == 0 || b.width == 0) null
             else (menu.x - b.width - 10 * resources.displayMetrics.density) to menu.y
         }
-        // Shown while AIS tracks are on the map: clears them all. Until moved, above the bottom buttons in the middle.
+        // Shown while AIS tracks are on the map: clears them all. Until moved, in the middle above the bottom buttons and
+        // the AIS credit, which must stay in sight.
         tracksButton = MovableButton(findViewById(R.id.btnClearTracks), prefs, "ui_tracks")
         tracksButton.button.setOnClickListener { ais.hideTracks() }
         tracksButton.defaultAt = {
             val b = tracksButton.button
             val parent = b.parent as View
             if (b.width == 0 || modePanel.height == 0) null
-            else (parent.width - b.width) / 2f to modePanel.y - b.height - 10 * resources.displayMetrics.density
+            else {
+                val credit = if (aisLabel.visibility == View.VISIBLE && aisLabel.height > 0) aisLabel.y else Float.MAX_VALUE
+                (parent.width - b.width) / 2f to minOf(modePanel.y, credit) - b.height - 10 * resources.displayMetrics.density
+            }
         }
         aisLabel = findViewById(R.id.aisLabel)
         aisLabel.setOnClickListener { showAisInfo() }
