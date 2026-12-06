@@ -262,8 +262,8 @@ class NavOverlays(private val dp: Float, private val vectorColour: Int) {
 object VectorIcons {
     /** Adds "<prefix>-1", "<prefix>-6" and "<prefix>-end" in [colour]; again to recolour. */
     fun add(s: Style, prefix: String, colour: Int, dp: Float) {
-        s.addImage("$prefix-1", bar(8f, 1.6f, colour, dp))
-        s.addImage("$prefix-6", bar(15f, 2.6f, colour, dp))
+        s.addImage("$prefix-1", bar(7f, 1.5f, colour, dp))
+        s.addImage("$prefix-6", bar(12f, 2.4f, colour, dp))
         s.addImage("$prefix-end", arrow(colour, dp))
     }
 

@@ -152,7 +152,7 @@
   /** Vector marks (VectorIcons in NavOverlays.kt), as S-52 draws them: a bar across the line each minute, a longer, heavier one
    *  every six minutes, and an open double arrowhead with its tip in the middle of the image. Drawn pointing up, at 2x. */
   function vectorIcon(kind, colour) {
-    const [w, h] = kind === '1' ? [8, 1.6] : kind === '6' ? [15, 2.6] : [14, 26];
+    const [w, h] = kind === '1' ? [7, 1.5] : kind === '6' ? [12, 2.4] : [14, 26];
     const cv = Object.assign(document.createElement('canvas'), { width: Math.max(2, Math.round(w * 2)), height: Math.max(2, Math.round(h * 2)) }), c = cv.getContext('2d');
     c.scale(2, 2);
     if (kind === 'end') {

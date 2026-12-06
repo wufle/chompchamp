@@ -14,7 +14,7 @@ object Vectors {
     val TIMES = listOf(3, 6, 12, 30)
     const val DEFAULT_MIN = 6
     /** Marks closer together than this on screen (dp) are left out: the one-minute marks first, then the six-minute ones. */
-    const val MIN_GAP_DP = 6.0
+    const val MIN_GAP_DP = 10.0
 
     class Mark(val pos: LatLon, val six: Boolean)
     class Vector(val from: LatLon, val to: LatLon, val marks: List<Mark>)

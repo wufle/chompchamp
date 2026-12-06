@@ -1002,7 +1002,7 @@ const Core = (() => {
   const Vectors = {
     TIMES: [3, 6, 12, 30], DEFAULT_MIN: 6,
     /** Marks closer together than this on screen are left out: the one-minute marks first, then the six-minute ones. */
-    MIN_GAP_DP: 6,
+    MIN_GAP_DP: 10,
     dpPerNm: (zoom, lat) => 512 * 2 ** zoom / 360 / 60 / Math.cos(rad(lat)),
     of(pos, cog, sogKn, minutes, zoom) {
       if (!(sogKn > 0) || minutes <= 0) return null;
