@@ -13,6 +13,7 @@ struct PlannerView: UIViewRepresentable {
 final class PlannerController: NSObject, WKScriptMessageHandler {
     let webView: WKWebView
     private let scheme = PlannerSchemeHandler()
+    private let location = LocationService()
     private let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private var maxFootprintMB = 0.0
 
@@ -30,8 +31,20 @@ final class PlannerController: NSObject, WKScriptMessageHandler {
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
 
+        location.onFix = { [weak self] fix in
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: fix),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.webView.evaluateJavaScript("window.chompNative && window.chompNative._fix(\(json));")
+        }
+        location.onError = { [weak self] code in
+            self?.webView.evaluateJavaScript("window.chompNative && window.chompNative._error(\(code));")
+        }
+        location.onLog = { [weak self] text in self?.log(text) }
+
         let content = config.userContentController
+        content.add(self, name: "native")
         content.add(self, name: "spike")
+        content.addUserScript(WKUserScript(source: Scripts.nativeBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // Spike instrumentation: only when a chart was staged into the app bundle.
         let staged = scheme.stagedCharts
         if !staged.isEmpty {
@@ -47,6 +60,10 @@ final class PlannerController: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
+        if message.name == "native" {
+            handleNative(body)
+            return
+        }
         let type = body["type"] as? String ?? ""
         if type == "done", var result = body["result"] as? [String: Any] {
             result["appFootprintMB"] = round(footprintMB() * 10) / 10
@@ -59,6 +76,16 @@ final class PlannerController: NSObject, WKScriptMessageHandler {
         } else {
             let text = body["text"] as? String ?? "\(body)"
             log("\(type): \(text)")
+        }
+    }
+
+    private func handleNative(_ body: [String: Any]) {
+        guard let cmd = body["cmd"] as? String else { return }
+        switch cmd {
+        case "location.start": location.start()
+        case "location.stop": location.stop()
+        case "location.background": location.setBackground((body["on"] as? Bool) ?? false)
+        default: break
         }
     }
 
@@ -92,6 +119,26 @@ final class PlannerController: NSObject, WKScriptMessageHandler {
 }
 
 private enum Scripts {
+    /// The bridge the page sees as `window.chompNative`: location comes from CoreLocation instead of navigator.geolocation.
+    static let nativeBridge = #"""
+    (() => {
+      const send = (body) => window.webkit.messageHandlers.native.postMessage(body);
+      const location = {
+        start: () => send({ cmd: 'location.start' }),
+        stop: () => send({ cmd: 'location.stop' }),
+        background: (on) => send({ cmd: 'location.background', on: !!on }),
+        onFix: null,
+        onError: null,
+      };
+      window.chompNative = {
+        platform: 'ios',
+        location,
+        _fix: (fix) => { try { location.onFix && location.onFix(fix); } catch (e) {} },
+        _error: (code) => { try { location.onError && location.onError({ code }); } catch (e) {} },
+      };
+    })();
+    """#
+
     /// Collect page errors and console errors for the spike report.
     static let errorHook = #"""
     (() => {
@@ -238,6 +285,24 @@ private enum Scripts {
           await leg('detail_pan', { center: [115.65, -32.05], zoom: 12.8 }, { center: [115.9, -32.15], zoom: 12.8 });
 
           await idleAfter(() => map.jumpTo({ center: [115.74, -32.1], zoom: 11.4 }));
+          if (window.chompNative && window.chompNative.location) {
+            try {
+              document.getElementById('btn-locate').click();
+              const posField = __planner.fields.cards.get('pos');
+              const gotFix = await waitFor(() => __planner.state.gps && posField && posField.value.textContent !== 'No GPS fix', 20000);
+              const pos = posField ? posField.value.textContent : null;
+              let rec = false;
+              if (gotFix) {
+                document.getElementById('rec').click();
+                await sleep(1500);
+                rec = !!__planner.state.recording;
+              }
+              report.gps = { started: !!__planner.state.gps, fix: gotFix, pos, recording: rec };
+              send({ type: 'progress', text: 'gps: ' + JSON.stringify(report.gps) });
+            } catch (e) {
+              report.gps = { error: String((e && (e.stack || e.message)) || e) };
+            }
+          }
           report.errors = window.__spikeErrors || [];
           report.finishedAt = new Date().toISOString();
           send({ type: 'done', result: report });

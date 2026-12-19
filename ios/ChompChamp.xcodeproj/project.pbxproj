@@ -10,17 +10,42 @@
 		A10000000000000000000012 /* ChompChampApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* ChompChampApp.swift */; };
 		A10000000000000000000013 /* PlannerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* PlannerView.swift */; };
 		A10000000000000000000016 /* PlannerSchemeHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* PlannerSchemeHandler.swift */; };
+		A10000000000000000000018 /* LocationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LocationService.swift */; };
+		A10000000000000000000027 /* PlannerSchemeHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000026 /* PlannerSchemeHandlerTests.swift */; };
+		A10000000000000000000031 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1000000000000000000002C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000004;
+			remoteInfo = ChompChamp;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A10000000000000000000005 /* ChompChamp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ChompChamp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000010 /* ChompChampApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChompChampApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000011 /* PlannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerView.swift; sourceTree = "<group>"; };
 		A10000000000000000000015 /* PlannerSchemeHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerSchemeHandler.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* LocationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationService.swift; sourceTree = "<group>"; };
+		A10000000000000000000032 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A10000000000000000000021 /* ChompChampTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ChompChampTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000026 /* PlannerSchemeHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlannerSchemeHandlerTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000023 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -34,6 +59,7 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000000F /* ChompChamp */,
+				A10000000000000000000025 /* ChompChampTests */,
 				A10000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -42,6 +68,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000005 /* ChompChamp.app */,
+				A10000000000000000000021 /* ChompChampTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -52,8 +79,19 @@
 				A10000000000000000000010 /* ChompChampApp.swift */,
 				A10000000000000000000011 /* PlannerView.swift */,
 				A10000000000000000000015 /* PlannerSchemeHandler.swift */,
+				A10000000000000000000017 /* LocationService.swift */,
+				A10000000000000000000032 /* Info.plist */,
+				A10000000000000000000030 /* Assets.xcassets */,
 			);
 			path = ChompChamp;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000025 /* ChompChampTests */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000026 /* PlannerSchemeHandlerTests.swift */,
+			);
+			path = ChompChampTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -77,6 +115,24 @@
 			productReference = A10000000000000000000005 /* ChompChamp.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A10000000000000000000020 /* ChompChampTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000028 /* Build configuration list for PBXNativeTarget "ChompChampTests" */;
+			buildPhases = (
+				A10000000000000000000022 /* Sources */,
+				A10000000000000000000023 /* Frameworks */,
+				A10000000000000000000024 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1000000000000000000002B /* PBXTargetDependency */,
+			);
+			name = ChompChampTests;
+			productName = ChompChampTests;
+			productReference = A10000000000000000000021 /* ChompChampTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -89,6 +145,10 @@
 				TargetAttributes = {
 					A10000000000000000000004 = {
 						CreatedOnToolsVersion = 27.3;
+					};
+					A10000000000000000000020 = {
+						CreatedOnToolsVersion = 27.3;
+						TestTargetID = A10000000000000000000004;
 					};
 				};
 			};
@@ -106,12 +166,21 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000004 /* ChompChamp */,
+				A10000000000000000000020 /* ChompChampTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A10000000000000000000008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000031 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000024 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -150,10 +219,27 @@
 				A10000000000000000000012 /* ChompChampApp.swift in Sources */,
 				A10000000000000000000013 /* PlannerView.swift in Sources */,
 				A10000000000000000000016 /* PlannerSchemeHandler.swift in Sources */,
+				A10000000000000000000018 /* LocationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000022 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000027 /* PlannerSchemeHandlerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1000000000000000000002B /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000004 /* ChompChamp */;
+			targetProxy = A1000000000000000000002C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A1000000000000000000000A /* Debug */ = {
@@ -203,18 +289,12 @@
 		A1000000000000000000000D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = UT985LBA5K;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = ChompChamp;
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Keeps recording your trip while the screen is off.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Shows your boat on the chart.";
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ChompChamp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -230,18 +310,12 @@
 		A1000000000000000000000E /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = UT985LBA5K;
-				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = ChompChamp;
-				INFOPLIST_KEY_NSLocationAlwaysAndWhenInUseUsageDescription = "Keeps recording your trip while the screen is off.";
-				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Shows your boat on the chart.";
-				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
-				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = ChompChamp/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -251,6 +325,44 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A10000000000000000000029 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = UT985LBA5K;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.22.11;
+				PRODUCT_BUNDLE_IDENTIFIER = au.chompchamp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ChompChamp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ChompChamp";
+			};
+			name = Debug;
+		};
+		A1000000000000000000002A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = UT985LBA5K;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 0.22.11;
+				PRODUCT_BUNDLE_IDENTIFIER = au.chompchamp.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/ChompChamp.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/ChompChamp";
 			};
 			name = Release;
 		};
@@ -271,6 +383,15 @@
 			buildConfigurations = (
 				A1000000000000000000000D /* Debug */,
 				A1000000000000000000000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000028 /* Build configuration list for PBXNativeTarget "ChompChampTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000029 /* Debug */,
+				A1000000000000000000002A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
