@@ -50,8 +50,11 @@ final class PlannerController: NSObject, WKScriptMessageHandler {
         if !staged.isEmpty {
             content.addUserScript(WKUserScript(source: Scripts.errorHook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             content.addUserScript(WKUserScript(source: Scripts.importStagedCharts(staged), injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+            // The pan/zoom benchmark and automatic GPS test only run in the simulator.
+            #if targetEnvironment(simulator)
             content.addUserScript(WKUserScript(source: Scripts.probe, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
             Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.sampleMemory() }
+            #endif
         }
 
         webView.load(URLRequest(url: URL(string: "\(PlannerSchemeHandler.scheme)://\(PlannerSchemeHandler.host)/index.html")!))
