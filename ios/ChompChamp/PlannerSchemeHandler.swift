@@ -46,13 +46,6 @@ final class PlannerSchemeHandler: NSObject, WKURLSchemeHandler {
     private let root = Bundle.main.resourceURL!
     private var stopped = Set<ObjectIdentifier>()
 
-    /// `.pmtiles` files copied into the app bundle, e.g. for the simulator spike.
-    var stagedCharts: [String] {
-        (Bundle.main.urls(forResourcesWithExtension: "pmtiles", subdirectory: nil) ?? [])
-            .map { $0.lastPathComponent }
-            .sorted()
-    }
-
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url, url.host == Self.host, let file = BundlePath.resolve(url.path, in: root) else {
             task.didFailWithError(URLError(.badURL))

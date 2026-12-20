@@ -7,6 +7,9 @@ struct ChompChampApp: App {
             PlannerView()
                 .ignoresSafeArea()
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    NotificationCenter.default.post(name: .chompOpenFile, object: url)
+                }
         }
     }
 }

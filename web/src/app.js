@@ -24,6 +24,8 @@
   const HOVER = matchMedia('(hover: hover)').matches;
   const PHONE = matchMedia('(max-width: 700px)').matches;
   const IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  // In the iPhone app the Swift shell supplies chart files and CoreLocation (see gps.js).
+  const NATIVE_CHARTS = (window.chompNative && window.chompNative.charts) || null;
   if (TOUCH) document.body.classList.add('touch');
 
   // ---- State (kept in this browser) ----------------------------------------------------
@@ -118,6 +120,18 @@
     getKey() { return this.key; }
     async getBytes(offset, length) { return { data: await this.blob.slice(offset, offset + length).arrayBuffer() }; }
   }
+  /** Reads one of the chart files kept by the iPhone app, in byte ranges through the native bridge. */
+  class NativeSource {
+    constructor(id, size, key) { this.id = id; this.size = size; this.key = key; }
+    getKey() { return this.key; }
+    async getBytes(offset, length) {
+      const b64 = await NATIVE_CHARTS.read(this.id, offset, length);
+      if (!b64) return { data: new ArrayBuffer(0) };
+      const bin = atob(b64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return { data: bytes.buffer };
+    }
+  }
   // Chart sections (vector), by section id ("wa-south"; "wa" is the single chart from before sections), and the
   // reef relief pack (raster). Each: { name, size, archive, key, header, title }.
   const files = { charts: {}, relief: null };
@@ -142,6 +156,91 @@
     reader.set(id, new C.ChartReader(async (z, x, y) => { const t = await archive.getZxy(z, x, y); return t && t.data; }, header.maxZoom,
       C.chartHasSource(meta)), [header.minLon, header.minLat, header.maxLon, header.maxLat]);
     return { kind: 'chart', id };
+  }
+  /** Loads a chart section or relief pack stored as a file by the iPhone app. */
+  async function useNativeEntry(entry) {
+    const key = `f${++serial}`;
+    const archive = new pmtiles.PMTiles(new NativeSource(entry.id, entry.size, key));
+    let header;
+    try { header = await archive.getHeader(); } catch (e) { throw new Error("that isn't a .pmtiles chart file (if it's a zip, unzip it first)"); }
+    protocol.add(archive);
+    const f = { name: entry.name, size: entry.size, archive, key, header };
+    if (entry.relief || entry.id === 'relief' || header.tileType !== 1) { files.relief = f; return; }
+    const meta = await archive.getMetadata().catch(() => ({}));
+    const id = C.chartSection(meta);
+    f.title = meta.description || (id === 'wa' ? 'Western Australia (single chart)' : id);
+    files.charts[id] = f;
+    reader ??= new C.ChartSet();
+    reader.set(id, new C.ChartReader(async (z, x, y) => { const t = await archive.getZxy(z, x, y); return t && t.data; }, header.maxZoom,
+      C.chartHasSource(meta)), [header.minLon, header.minLat, header.maxLon, header.maxLat]);
+  }
+  const chartTitle = (id) => (C.SECTIONS[id] && C.SECTIONS[id].title) || (id === 'wa' ? 'Western Australia (old single chart)' : id);
+  /** Bring the planner's charts in line with the files the iPhone app has: load new or changed ones, drop removed ones. */
+  async function refreshNativeCharts() {
+    if (!NATIVE_CHARTS) return false;
+    let list = [];
+    try { list = (await NATIVE_CHARTS.list()) || []; } catch (e) { list = []; }
+    const charts = list.filter((e) => !e.relief && e.id !== 'relief');
+    const relief = list.find((e) => e.relief || e.id === 'relief') || null;
+    let changed = false;
+    const added = [];
+    for (const id of Object.keys(files.charts)) {
+      if (!charts.some((e) => e.id === id)) {
+        delete files.charts[id];
+        if (reader) { reader.remove(id); if (!reader.size) reader = null; }
+        changed = true;
+      }
+    }
+    for (const e of charts) {
+      const cur = files.charts[e.id];
+      if (cur && cur.size === e.size && cur.name === e.name) continue;
+      if (cur) delete files.charts[e.id];
+      try { await useNativeEntry(e); added.push(e.id); changed = true; }
+      catch (err) { toast(`Couldn't read ${e.name}: ${err.message}`); }
+    }
+    if (!relief) {
+      if (files.relief) { files.relief = null; changed = true; }
+    } else if (!files.relief || files.relief.size !== relief.size || files.relief.name !== relief.name) {
+      try { await useNativeEntry(relief); changed = true; }
+      catch (err) { toast(`Couldn't read ${relief.name}: ${err.message}`); }
+    }
+    if (!changed) return false;
+    rebuildStyle(); chartChanged();
+    if (added.length) {
+      const c = map.getCenter();
+      const inside = chartIds().some((id) => { const h = files.charts[id].header; return c.lng >= h.minLon && c.lng <= h.maxLon && c.lat >= h.minLat && c.lat <= h.maxLat; });
+      const first = added.map((id) => files.charts[id]).find(Boolean);
+      if (!inside && first) map.fitBounds([[first.header.minLon, first.header.minLat], [first.header.maxLon, first.header.maxLat]], { padding: 20, maxZoom: 8 });
+    }
+    return true;
+  }
+  async function downloadNativeChart(asset) {
+    const title = asset === 'wa-relief' ? 'Reef relief pack' : chartTitle(asset);
+    snack(`Downloading ${title}…`);
+    try {
+      const r = await NATIVE_CHARTS.download(asset);
+      if (!r || !r.ok) throw new Error((r && r.error) || 'download failed');
+      await refreshNativeCharts();
+      const e = r.entry || {};
+      toast(e.relief ? 'Reef relief pack downloaded: works offline now' : `Chart downloaded: ${chartTitle(e.id || asset)}`);
+    } catch (e) { dialog(null, `Download failed: ${(e && e.message) || e}`); }
+  }
+  async function importNativeChart() {
+    try {
+      const r = await NATIVE_CHARTS.importFile();
+      if (!r || r.cancelled) return;
+      if (!r.ok) throw new Error((r && r.error) || 'could not import the file');
+      await refreshNativeCharts();
+      const e = r.entry || {};
+      toast(e.relief ? 'Reef relief pack imported: works offline now' : `Chart imported: ${chartTitle(e.id || '')}`);
+    } catch (e) { dialog(null, `Import failed: ${(e && e.message) || e}`); }
+  }
+  if (NATIVE_CHARTS) {
+    NATIVE_CHARTS.onProgress = (asset, got, total) => {
+      const title = asset === 'wa-relief' ? 'Reef relief pack' : chartTitle(asset);
+      snack(`Downloading ${title}…${total > 0 ? ` ${Math.min(100, Math.floor(got / total * 100))}%` : ''}`);
+    };
+    NATIVE_CHARTS.onChange = () => { refreshNativeCharts(); };
   }
   /** Forget a chart section here and in the browser's storage. */
   async function dropChart(id) {
@@ -178,6 +277,16 @@
     const p = gps.fix || welcomeAt;
     const here = p && C.sectionFor(p.lat, p.lon);
     const ids = Object.keys(C.SECTIONS).sort((a, b) => (b === here) - (a === here));
+    if (NATIVE_CHARTS) {
+      $('welcome-say').textContent = here ? 'Download the chart for where you are. It stays on this phone and works offline.'
+        : 'Download the chart sections you need. They stay on this phone and work offline.';
+      $('welcome-get').replaceChildren(...ids.map((id) => el('button.wget', { type: 'button', onclick: () => downloadNativeChart(id) },
+        el('b', {}, C.SECTIONS[id].title), el('span.small', {}, `${id}.pmtiles${id === here ? ' · where you are' : ''}`))));
+      $('welcome-open').textContent = 'Open a chart file…';
+      $('welcome-phone').hidden = true;
+      $('welcome-desk').hidden = true;
+      return;
+    }
     $('welcome-say').textContent = here ? 'Download the chart for where you are, then choose it here. It\'s kept in this browser, so you only do this once.'
       : 'Download the chart sections you need, then choose them here. They\'re kept in this browser, so you only do this once.';
     $('welcome-get').replaceChildren(...ids.map((id) => el('a.wget', {
@@ -515,10 +624,18 @@
   const mb = (n) => `${Math.round(n / 1e6)} MB`;
   // iOS greys out files it has no type for, and it has none for .pmtiles.
   const CHART_ACCEPT = IOS ? '' : '.pmtiles,application/octet-stream,application/vnd.pmtiles';
-  const chooseChart = () => pickFile(CHART_ACCEPT, (f) => openAny(f), true);
+  const chooseChart = () => (NATIVE_CHARTS ? importNativeChart() : pickFile(CHART_ACCEPT, (f) => openAny(f), true));
   async function removeFile(kind) {
     const what = kind === 'relief' ? 'the reef relief' : `the chart ${files.charts[kind].title}`;
-    if (!await confirmBox(null, `Remove ${what} from this browser? Your original file isn't touched.`, 'Remove')) return;
+    const where = NATIVE_CHARTS ? 'this phone' : 'this browser';
+    if (!await confirmBox(null, `Remove ${what} from ${where}? Your original file isn't touched.`, 'Remove')) return;
+    if (NATIVE_CHARTS) {
+      const r = await NATIVE_CHARTS.remove(kind);
+      if (!r || !r.ok) { dialog(null, `Remove failed: ${(r && r.error) || 'unknown error'}`); return; }
+      await refreshNativeCharts();
+      if (!hasChart()) fillWelcome();
+      return;
+    }
     if (kind === 'relief') {
       files.relief = null;
       try { await idb.del('relief'); } catch (e) { /* nothing stored */ }
@@ -901,6 +1018,7 @@
   addEventListener('dragover', (e) => e.preventDefault());
   addEventListener('drop', (e) => {
     e.preventDefault(); dragDepth = 0; document.body.classList.remove('drop');
+    if (NATIVE_CHARTS) { chooseChart(); return; }
     // Several chart sections can come at once; a backup or GPX file comes alone.
     (async () => { for (const f of [...e.dataTransfer.files].slice(0, 20)) await openAny(f); })();
   });
@@ -918,13 +1036,22 @@
   // Installed from the website: work offline, and keep the chart from being cleared.
   if ((location.protocol === 'https:' || location.hostname === 'localhost') && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   (async () => {
-    // The chart sections ("chart:<id>"), the single chart older versions kept ("chart"), and the relief.
-    let keys = [];
-    try { keys = (await idb.keys()).filter((k) => k === 'chart' || k === 'relief' || String(k).startsWith('chart:')); } catch (e) { /* storage is blocked */ }
-    for (const k of keys) {
-      try { const f = await idb.get(k); if (f) await useFile(f.blob, f.name); } catch (e) { /* not kept */ }
+    if (NATIVE_CHARTS) {
+      // Charts are files in the app now; drop any copies older builds kept in IndexedDB.
+      try {
+        const old = (await idb.keys()).filter((k) => k === 'chart' || k === 'relief' || String(k).startsWith('chart:'));
+        for (const k of old) await idb.del(k);
+      } catch (e) { /* storage is blocked */ }
+      await refreshNativeCharts();
+    } else {
+      // The chart sections ("chart:<id>"), the single chart older versions kept ("chart"), and the relief.
+      let keys = [];
+      try { keys = (await idb.keys()).filter((k) => k === 'chart' || k === 'relief' || String(k).startsWith('chart:')); } catch (e) { /* storage is blocked */ }
+      for (const k of keys) {
+        try { const f = await idb.get(k); if (f) await useFile(f.blob, f.name); } catch (e) { /* not kept */ }
+      }
+      if (hasChart() || files.relief) rebuildStyle();
     }
-    if (hasChart() || files.relief) rebuildStyle();
     chartChanged();
     if (hasChart() && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     resumeGps();

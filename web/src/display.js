@@ -324,6 +324,25 @@
   // ---- Charts & updates ---------------------------------------------------------------------------------------------------------------
   async function showCharts() {
     const ids = chartIds();
+    if (NATIVE_CHARTS) {
+      const charts = ids.length ? ids.map((id) => `${files.charts[id].title}: ${mb(files.charts[id].size)}`).join('\n') : 'none yet';
+      const relief = files.relief ? `${mb(files.relief.size)} installed` : 'not downloaded: shows online instead (needs internet)';
+      await dialog('Charts & updates', (close) => {
+        const actions = Object.keys(C.SECTIONS).filter((id) => !files.charts[id])
+          .map((id) => [`Download ${C.SECTIONS[id].title}`, () => { close(); downloadNativeChart(id); }]);
+        if (!files.relief) actions.push(['Download the reef relief pack (offline)', () => { close(); downloadNativeChart('wa-relief'); }]);
+        actions.push(['Open a .pmtiles file…', chooseChart]);
+        for (const id of ids) actions.push([`Remove ${files.charts[id].title} from this phone`, () => removeFile(id), true]);
+        if (files.relief) actions.push(['Remove the reef relief from this phone', () => removeFile('relief'), true]);
+        return [
+          el('p.msg', {}, `Charts:\n${charts}\nReef relief: ${relief}`),
+          el('p.small', {}, `Charts are kept on this phone, so they work with no signal. Each release has sections: wa-south.pmtiles (Kalbarri to Esperance and the SA border), wa-north.pmtiles (Shark Bay to the Kimberley), and the optional reef relief wa-relief.pmtiles. Downloads need internet.`),
+          actionList(close, actions),
+          el('p.small', {}, `ChompChamp ${DATA.version}.`),
+        ];
+      }, [['Close', null, 'primary']]);
+      return;
+    }
     const charts = ids.length ? ids.map((id) => `${files.charts[id].title}: ${files.charts[id].name} · ${mb(files.charts[id].size)}`).join('\n') : 'none opened yet';
     const relief = files.relief ? `${files.relief.name} · ${mb(files.relief.size)}` : 'not opened: shows online instead (needs internet)';
     await dialog('Charts & updates', (close) => [
