@@ -22,6 +22,11 @@
   ];
   const SECTIONS = [['Units', ['u_speed', 'u_wind', 'u_dist', 'u_depth', 'u_height']], ['Navigation', ['arrival_nm', 'plan_kn', 'course_up', 'safety_m']], ['Fishing', ['fish_zoom', 'drift_window', 'drift_project', 'anchor_m']],
     ['Trips and track', ['trip_start', 'trip_split', 'track_window', 'track_spacing']], ['Vessels', ['ais_age']], ['This phone or computer', ['awake', 'sound']]];
+  // The iPhone app can keep GPS running with the screen off while recording; a browser can't, so only the app has the switch.
+  if (NATIVE_LOC && NATIVE_LOC.background) {
+    OPTIONS.push(['background', 'Keep recording when the screen is off or you leave the app', [0, 1], ['Off', 'On'], 1]);
+    SECTIONS.find(([heading]) => heading === 'Trips and track')[1].splice(1, 0, 'background');
+  }
   function setting(k) {
     const o = OPTIONS.find((x) => x[0] === k), v = state.settings[k];
     return o[2].includes(v) ? v : o[4];
@@ -50,7 +55,9 @@
           } }, el('span', {}, o[1]), pill));
         }
       }
-      out.push(el('p.small', {}, IOS ? 'iOS stops the GPS when the phone locks or you switch apps, so the track, alarms and navigation only work while the planner is open on screen.'
+      out.push(el('p.small', {}, NATIVE_LOC && NATIVE_LOC.background
+        ? 'With background recording off, the GPS stops when the phone locks or you leave the app.'
+        : IOS ? 'iOS stops the GPS when the phone locks or you switch apps, so the track, alarms and navigation only work while the planner is open on screen.'
         : 'The GPS, track and alarms only work while this page is open.'));
       return out;
     }, [['Done', null, 'primary']], { cls: 'tall' });
@@ -58,7 +65,7 @@
   function settingsChanged() {
     // Units: the field labels, contour labels, scale bar and anything open say them.
     fields.relabel(); applyDepthUnit(); updateScaleBar(); windChanged(); updateFields();
-    drawTrack(); drawNav(); drawAis(); refreshModePanel(); updateBanner(); keepAwake(gps.watch !== null);
+    drawTrack(); drawNav(); drawAis(); refreshModePanel(); updateBanner(); keepAwake(gps.watch !== null); syncBackground();
     if ((state.mode === 'nav' || state.mode === 'fish') && gps.follow && gps.fix) moveToBoat(state.mode === 'fish' ? setting('fish_zoom') : map.getZoom());
     if (state.mode === 'route') refreshModePanel();
   }
@@ -317,6 +324,25 @@
   // ---- Charts & updates ---------------------------------------------------------------------------------------------------------------
   async function showCharts() {
     const ids = chartIds();
+    if (NATIVE_CHARTS) {
+      const charts = ids.length ? ids.map((id) => `${files.charts[id].title}: ${mb(files.charts[id].size)}`).join('\n') : 'none yet';
+      const relief = files.relief ? `${mb(files.relief.size)} installed` : 'not downloaded: shows online instead (needs internet)';
+      await dialog('Charts & updates', (close) => {
+        const actions = Object.keys(C.SECTIONS).filter((id) => !files.charts[id])
+          .map((id) => [`Download ${C.SECTIONS[id].title}`, () => { close(); downloadNativeChart(id); }]);
+        if (!files.relief) actions.push(['Download the reef relief pack (offline)', () => { close(); downloadNativeChart('wa-relief'); }]);
+        actions.push(['Open a .pmtiles file…', chooseChart]);
+        for (const id of ids) actions.push([`Remove ${files.charts[id].title} from this phone`, () => removeFile(id), true]);
+        if (files.relief) actions.push(['Remove the reef relief from this phone', () => removeFile('relief'), true]);
+        return [
+          el('p.msg', {}, `Charts:\n${charts}\nReef relief: ${relief}`),
+          el('p.small', {}, `Charts are kept on this phone, so they work with no signal. Each release has sections: wa-south.pmtiles (Kalbarri to Esperance and the SA border), wa-north.pmtiles (Shark Bay to the Kimberley), and the optional reef relief wa-relief.pmtiles. Downloads need internet.`),
+          actionList(close, actions),
+          el('p.small', {}, `ChompChamp ${DATA.version}.`),
+        ];
+      }, [['Close', null, 'primary']]);
+      return;
+    }
     const charts = ids.length ? ids.map((id) => `${files.charts[id].title}: ${files.charts[id].name} · ${mb(files.charts[id].size)}`).join('\n') : 'none opened yet';
     const relief = files.relief ? `${files.relief.name} · ${mb(files.relief.size)}` : 'not opened: shows online instead (needs internet)';
     await dialog('Charts & updates', (close) => [
