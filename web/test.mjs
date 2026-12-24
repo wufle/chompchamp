@@ -395,4 +395,19 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(V.of(here, 0, 0, 6, 14), null);
 }
 
+{ // Shared marks (SharedMarkTest.kt)
+  const reef = { lat: -32.0533, lon: 115.7491, name: "Dave's reef (2).", depth: '5–10' }, site = 'https://wufle.github.io/chompchamp/';
+  const link = `${site}#mark=-32.053300,115.749100&name=Dave%27s%20reef%20%282%29%2E&depth=5%E2%80%9310`;
+  assert.equal(C.sharedMarkLink(reef), link);
+  const text = C.sharedMarkMessage(reef);
+  assert.equal(text, `Dave's reef (2).\n32°03.198'S 115°44.946'E\nDepth (est.): 5–10 m\n${link}`);
+  assert.equal(C.sharedMarkLink({ lat: -32, lon: 115, name: 'A', depth: 'land' }), `${site}#mark=-32.000000,115.000000&name=A`);
+  for (const t of [link, `Look:\n${text}\nsee you there`, text.replaceAll('\n', ''), link.replace(`${site}#`, 'chompchamp://mark?')]) assert.deepEqual(C.parseSharedMark(t), reef);
+  const odd = { lat: -32.5, lon: 115, name: '🐟 & a=b' };
+  assert.deepEqual(C.parseSharedMark(C.sharedMarkLink(odd)), odd);
+  assert.deepEqual(C.parseSharedMark('#mark=-32.5%2C115&name=%zz&depth=%3Cb%3E'), { lat: -32.5, lon: 115, name: 'Shared mark' });
+  for (const t of ['', '-32.05, 115.7', '#mark=', '#mark=abc,1', '#mark=-95,115', '#mark=-32,190', site]) assert.equal(C.parseSharedMark(t), null, t);
+  assert.ok(C.sameShared(C.parseSharedMark(link), reef));
+}
+
 console.log('planner tests passed');

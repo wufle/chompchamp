@@ -51,6 +51,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `MapLayers.kt` | Layer toggles and opacity |
 | `NavOverlays.kt` | Track, route, drift, marks, anchor (drawn in code) |
 | `MarkGroups.kt`, `MarksPanel.kt` | Mark groups: storage; show/hide panel and bulk edits. Group "" = Ungrouped |
+| `SharedMark.kt` | A mark as a link and message to send, and reading one back. Position, name and depth go after the `#`, so the server never sees them. People keep old messages: keep reading the format |
 | `Trips.kt`, `TripsPanel.kt`, `SpeedChartView.kt` | Trips, stats, catch log storage and export; docked panel; speed chart |
 | `CatchDialogs.kt`, `CatchLimits.kt`, `TrackService.kt` | Catch entry and viewing; bag/size checks for a catch (warns before keeping); foreground service for recording with the screen off |
 | `Ais.kt` | Vessels from Open Waters AIS (polling, parsing, map layers). Never store or export its data (AISHub terms). Its User-Agent carries the repo link, which Open Waters requires from 2027 |
@@ -115,7 +116,7 @@ manifest, icons from `web/icons/`) for GitHub Pages, where iPhones use it as an 
 Vendored libraries are in `web/vendor`. It reuses the Android app's `chart-style.json`, `hazards.geojson`, `places.geojson`,
 `tides.json`, `bag_limits.json`, `limit_areas.json`, species pictures, `res/drawable` icons and logo. `src/core.js` is pure
 logic (mirrors `Geo.kt`, `Measure.kt`, `Navigator.kt`, `Trips.kt`, `Wind.kt`, `Storage.kt`, `UserData.kt`, `Tides.kt`, `BagLimits.kt`,
-`CatchLimits.kt`; keep them in step) and `src/app.js` is the map and start-up. The modules `ui.js` (dialogs, popup menu,
+`CatchLimits.kt`, `SharedMark.kt`; keep them in step) and `src/app.js` is the map and start-up. The modules `ui.js` (dialogs, popup menu,
 docked panel), `fields.js`, `gps.js` (modes, navigation, trips), `weather.js`, `ais.js` (never stores AIS data either; a browser
 can't set the User-Agent Open Waters asks for), `catches.js`, `marks.js` and `display.js`
 are pasted into `app.js` at `// %%MODULES%%` and share its scope: anything used while the map is being made (like

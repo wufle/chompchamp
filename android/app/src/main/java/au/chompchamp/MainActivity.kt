@@ -371,6 +371,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             m.addOnMapClickListener { p -> onMapTap(p); true }
             m.addOnMapLongClickListener { p -> onMapLongPress(p); true }
             loadStyle()
+            pendingShared?.let { pendingShared = null; showSharedMark(it) }
         }
 
         setMode(AppMode.CHART)
@@ -463,6 +464,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 override fun onFinish() = onMapLongPress(target)
             })
         }
+        override fun openShared(s: SharedMark) = showSharedMark(s)
     })
 
     private fun refreshOverlays() {
@@ -1083,6 +1085,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             "Navigate to" to {
                 startNavigation(Route(name = mark.name, waypoints = mutableListOf(Waypoint(mark.lat, mark.lon, mark.name))))
             },
+            "Share" to { shareMark(mark) },
             "Move to group…" to { marksPanel.pickGroup("Move ${mark.name} to") { g -> g?.let { marksPanel.move(listOf(mark), it) } } },
             "Rename" to { askText("Rename mark", mark.name) { mark.name = it; store.saveMarks(marks); showMarks() } },
             "Delete mark" to {
@@ -1122,6 +1125,45 @@ class MainActivity : AppCompatActivity(), LocationListener {
             .setNegativeButton("Close", null)
             .create()
         dialog.show()
+    }
+
+    // ---- Sharing a mark in a message (see SharedMark) ---------------------------------
+
+    private fun shareMark(m: Mark) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_SUBJECT, m.name)
+            .putExtra(Intent.EXTRA_TEXT, SharedMark(m.lat, m.lon, m.name, m.depth).message())
+        startActivity(Intent.createChooser(send, "Share ${m.name}"))
+    }
+
+    /** A shared mark opened before the map was ready. */
+    private var pendingShared: SharedMark? = null
+
+    /** A mark someone sent: go there, ring it and offer to save it. One that's already here just opens. */
+    private fun showSharedMark(s: SharedMark) {
+        val m = map ?: run { pendingShared = s; return }
+        marks.firstOrNull { s.isSameAs(it) }?.let { goToMark(it); return }
+        m.locationComponent.takeIf { locationActive }?.cameraMode = CameraMode.NONE
+        val zoom = maxOf(m.cameraPosition.zoom, 12.0).coerceAtMost(15.0)
+        m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(s.lat, s.lon), zoom), 1200)
+        m.getStyle { places.showHit(it, Places.Place(s.name, "position", 0, null, null, s.pos, "")) }
+        mapView.removeCallbacks(clearPlaceHit)
+        mapView.postDelayed(clearPlaceHit, 20_000)
+        val text = listOfNotNull(
+            "${Geo.formatDdm(s.lat, true)}  ${Geo.formatDdm(s.lon, false)}",
+            s.depth?.let { "Depth (est.): ${Geo.depthText(it)}" },
+            lastPos()?.let { Geo.fromBoat(it, s.pos) },
+        ).joinToString("\n")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Shared mark: ${s.name}")
+            .setMessage(text)
+            .setPositiveButton("Save mark") { _, _ ->
+                storeMark(Mark(lat = s.lat, lon = s.lon, name = s.name, depth = s.depth))
+                clearPlaceHit.run()   // the mark has its own label now
+                snack("Saved ${s.name}").show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun showMarksList() {
@@ -2523,6 +2565,16 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     /** "Open with ChompChamp" / "Share to ChompChamp" from a file manager or browser. */
     private fun handleIncomingIntent(intent: Intent?) {
+        val link = intent?.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme in setOf(SharedMark.SCHEME, "https") }
+        if (link != null) {
+            intent.action = null
+            // Reopened from the recent apps list: the link was dealt with the first time.
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+            val shared = SharedMark.parse(link.toString())
+            if (shared != null) showSharedMark(shared)
+            else if (link.scheme == SharedMark.SCHEME) Toast.makeText(this, "That link has no mark in it", Toast.LENGTH_LONG).show()
+            return
+        }
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> if (android.os.Build.VERSION.SDK_INT >= 33) {
