@@ -1057,6 +1057,8 @@
     resumeGps();
     updateScaleBar();
     aisChanged();
+    openSharedLink();
+    addEventListener('hashchange', openSharedLink);
   })();
   globalThis.__planner = { map, state, files, drawData, setMode, fields, get reader() { return reader; } };   // used by the automated tests
 })();

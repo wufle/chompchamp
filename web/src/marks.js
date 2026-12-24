@@ -128,6 +128,7 @@
       ['Add a catch here', () => markCatch(m)],
       ['Navigate to', () => startNavigation({ name: m.name, waypoints: [{ lat: m.lat, lon: m.lon, name: m.name }] })],
       ['Add to the route', () => { snapshot(); state.plan.waypoints.push({ lat: m.lat, lon: m.lon, name: m.name }); planChanged(); toast('Added to the route'); }],
+      ['Share', () => shareMark(m)],
       ['Move to group…', async () => { const t = await pickGroup(`Move ${m.name} to`); if (t !== null && t !== undefined) moveMarks([m], t); }],
       ['Rename', async () => { const n = await askText('Rename mark', m.name); if (n) { m.name = n; marksChanged(); } }],
       ['Delete mark', async () => {
@@ -138,6 +139,46 @@
         if (a === 'all') { const ids = new Set(caught.map((c) => c.id)); state.catches = state.catches.filter((c) => !ids.has(c.id)); refreshTrips(); }
         if (a) deleteMarks([m]);
       }, true]])], [['Close', null]]);
+  }
+
+  // ---- Sharing a mark in a message (SharedMark.kt) ---------------------------------------------------------------------------------
+  const copyText = (text, done) => navigator.clipboard.writeText(text).then(() => toast(done), () => dialog('Copy this', [el('textarea.line', { readOnly: true, rows: 5, ariaLabel: 'Text to copy' , value: text })], [['Close', null]]));
+  async function shareMark(m) {
+    const text = C.sharedMarkMessage(m);
+    if (TOUCH && navigator.share) { try { await navigator.share({ text }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    copyText(text, `${m.name} copied. Paste it into a message.`);
+  }
+  /** A mark someone sent: go there, ring it and offer to save it. One that's already here just opens. */
+  async function showSharedMark(s) {
+    const have = state.marks.find((m) => C.sameShared(s, m));
+    if (have) { goToMark(have); return; }
+    unfollow();
+    if (PHONE) panel.hide();
+    $('welcome').hidden = true;   // or it would cover the mark
+    map.easeTo({ center: [s.lon, s.lat], zoom: Math.min(15, Math.max(map.getZoom(), 12)), duration: 1200 });
+    const ring = () => { setData('place-hit', [point(s, { name: s.name })]); clearTimeout(placeHitTimer); placeHitTimer = setTimeout(() => setData('place-hit', []), 20000); };
+    ring();
+    const b = lastPos(), web = location.protocol === 'https:';
+    const info = [C.fmtPos(s), s.depth ? `Depth (est.): ${depthText(s.depth)}` : '', b ? C.fromBoat(b, s) : ''].filter(Boolean).join('\n');
+    const link = C.sharedMarkLink(s), more = [];
+    // The app and the Home Screen version each keep their own marks, apart from this browser's.
+    if (web && /Android/.test(navigator.userAgent)) more.push(el('div.alist', {}, el('a.ab', { href: `chompchamp://mark?${link.split('#')[1]}` }, 'Open in the app')));
+    if (web && IOS && !navigator.standalone) more.push(el('p.msg.muted', {}, 'If ChompChamp is on your Home Screen, copy the link, open it there and paste the link in Search places.'),
+      el('div.alist', {}, el('button.ab', { type: 'button', onclick: () => copyText(link, 'Link copied') }, 'Copy link')));
+    const a = await dialog(`Shared mark: ${s.name}`, [el('p.msg', {}, info), ...more], [['Close', null], ['Save mark', 'save', 'primary']]);
+    if (a === 'save') {
+      const g = C.findGroup(state.groups, ''); if (g) g.visible = true;
+      state.marks.push({ id: C.uuid(), ...s, time: Date.now(), group: '' }); marksChanged();
+      setData('place-hit', []);   // the mark has its own label now
+      toast(`Saved ${s.name}`);
+    }
+  }
+  /** Opened from a shared mark's link. The mark is then dropped from the address, so a reload doesn't ask again. */
+  function openSharedLink() {
+    const s = C.parseSharedMark(location.hash);
+    if (!s) return;
+    try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* stays in the address */ }
+    showSharedMark(s);
   }
 
   // ---- Search places -----------------------------------------------------------------------------------------------------------------
@@ -151,9 +192,11 @@
     const fillPlaces = () => {
       if (!placeQuery.trim()) {
         list.replaceChildren(el('p.note', {}, 'Type part of a name. Searching "ramp" with a town, like "ramp mandurah", finds its boat ramps.'),
-          el('p.note', {}, "Or type a position, like -32.0533, 115.7491 or 32°03.198'S 115°44.946'E, in degrees, minutes or seconds."));
+          el('p.note', {}, "Or type a position, like -32.0533, 115.7491 or 32°03.198'S 115°44.946'E, in degrees, minutes or seconds. A shared mark's link can be pasted here too."));
         return;
       }
+      const shared = C.parseSharedMark(placeQuery);
+      if (shared) { list.replaceChildren(el('button.place', { type: 'button', onclick: () => showSharedMark(shared) }, el('span', {}, `Shared mark: ${shared.name}`), el('span.small', {}, C.fmtPos(shared)))); return; }
       const hits = results(), from = lastPos() || mapCentre(), pos = C.parseLatLon(placeQuery);
       const posRow = pos ? [el('button.place', { type: 'button', onclick: () => goPosition(pos) }, el('span', {}, `Position ${C.fmtPos(pos)}`),
         el('span.small', {}, [pos.assumedSouth ? 'Taken as south' : null,
@@ -167,8 +210,8 @@
     search.addEventListener('input', () => { placeQuery = search.value; fillPlaces(); });
     search.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter') return;
-      const pos = C.parseLatLon(placeQuery), h = results()[0];
-      if (pos) goPosition(pos); else if (h) goPlace(h);
+      const shared = C.parseSharedMark(placeQuery), pos = C.parseLatLon(placeQuery), h = results()[0];
+      if (shared) showSharedMark(shared); else if (pos) goPosition(pos); else if (h) goPlace(h);
       search.blur();
     });
     panel.show(PLACES, (rows) => { rows.view(list); fillPlaces(); }, { header: el('div.phdr', {}, search) });

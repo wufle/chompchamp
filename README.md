@@ -71,6 +71,9 @@ Also in the ☰ menu:
   mark it or navigate to it. Offline.
 - **Bag & size limits:** for where you are, with pictures and closed seasons. Copied by hand from DPIRD's guide and not
   self-updating, so check the [current rules](https://www.dpird.wa.gov.au/individuals/recreational-fishing/recreational-fishing-rules/recreational-bag-and-size-limits/).
+- **Share a mark:** tap a mark, then **Share**, to send its name, position and depth in a message, with a link. Whoever
+  gets it can save it in the app, or see it on the web planner without installing anything. On Android the link opens
+  the app if it's installed; some message apps show the web planner first, which has an **Open in the app** button. The link can also be pasted into Search places.
 - **Trips & catches:** tap **Record** (or start a route, or mark a catch). Hold it to stop. Keeps recording with the screen
   off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV.
 - **Wind, waves & tide:** wind streaks and sea & swell on the map, week charts, and tides worked out on the device
@@ -136,7 +139,7 @@ Data stays in that browser, so export a backup now and then.
 ## Privacy
 
 No accounts, ads or analytics. Your position, trips, catches, marks and photos stay on the phone unless you export
-them (or Android's device backup copies them). Your position is never sent. Online, these see your IP address and the
+or share them (or Android's device backup copies them). Your position is never sent. Online, these see your IP address and the
 area on screen:
 
 - **Map imagery:** WA Government (SLIP) and Digital Earth Australia.

@@ -1465,7 +1465,35 @@ const Core = (() => {
   const aisPad = (b) => aisClip({ s: b.s - (b.n - b.s) / 4, w: b.w - (b.e - b.w) / 4, n: b.n + (b.n - b.s) / 4, e: b.e + (b.e - b.w) / 4 });
   const aisContains = (o, b) => b.s >= o.s - 1e-6 && b.w >= o.w - 1e-6 && b.n <= o.n + 1e-6 && b.e <= o.e + 1e-6;
 
-  return { distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
+  // ---- A mark shared in a message (SharedMark.kt) ---------------------------------------------------------------
+  const SHARE_SITE = 'https://wufle.github.io/chompchamp/';
+  const sharedName = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim().slice(0, 60).replace(/\p{Surrogate}/gu, '').trim() || 'Shared mark';
+  const sharedDepth = (s) => { const d = String(s ?? '').trim(); return /^>?\d{1,5}(?:\.\d{1,3})?(?:–\d{1,5}(?:\.\d{1,3})?)?$/.test(d) ? d : null; };
+  /** Encodes all but letters, digits, "-" and "_": message apps end a link at things like ")" or a last ".". */
+  const shareCode = (s) => encodeURIComponent(s).replace(/[!'()*.~]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  /** All in the part after "#", which browsers never send to the server. */
+  function sharedMarkLink(m) {
+    const d = sharedDepth(m.depth);
+    return `${SHARE_SITE}#mark=${m.lat.toFixed(6)},${m.lon.toFixed(6)}&name=${shareCode(sharedName(m.name))}${d ? `&depth=${shareCode(d)}` : ''}`;
+  }
+  function sharedMarkMessage(m) {
+    const d = sharedDepth(m.depth);
+    return [sharedName(m.name), fmtPos(m).replace('  ', ' '), d ? `Depth (est.): ${uDepthBandText(d)}` : null, sharedMarkLink(m)].filter(Boolean).join('\n');
+  }
+  /** From a link, or a message with one in it: { lat, lon, name, depth? }, or null. Anyone can write one, so it's all checked. */
+  function parseSharedMark(text) {
+    const r = /[#?]mark=(-?\d{1,2}(?:\.\d{1,12})?)(?:,|%2C)(-?\d{1,3}(?:\.\d{1,12})?)((?:&[a-z]+=[^&\s#]*)*)/i.exec(text);
+    if (!r) return null;
+    const lat = Number(r[1]), lon = Number(r[2]);
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    const part = (k) => { const p = r[3].split('&').find((x) => x.startsWith(`${k}=`)); try { return p ? decodeURIComponent(p.slice(k.length + 1)) : ''; } catch (e) { return ''; } };
+    const depth = sharedDepth(part('depth'));
+    return { lat, lon, name: sharedName(part('name')), ...(depth ? { depth } : {}) };
+  }
+  /** The same mark, when it's opened again or by whoever sent it. */
+  const sameShared = (s, m) => Math.abs(m.lat - s.lat) < 2e-6 && Math.abs(m.lon - s.lon) < 2e-6 && sharedName(m.name) === s.name;
+
+  return { sharedMarkLink, sharedMarkMessage, parseSharedMark, sameShared, distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
     emptyRoute, cleanRoute, cleanMark, parseBackup, exportBackup, exportGpx, parseGpx, mergeById, mergeMarks,
     GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, SECTIONS, sectionFor, depthText, checkRoute, pos,
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,

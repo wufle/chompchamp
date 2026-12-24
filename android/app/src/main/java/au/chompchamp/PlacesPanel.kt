@@ -32,6 +32,8 @@ class PlacesPanel(
         fun goTo(p: Places.Place)
         /** A typed position: go there and show what a long press there shows (depth, add a mark, navigate). */
         fun goToPosition(p: LatLon)
+        /** A pasted link or message with a shared mark in it. */
+        fun openShared(s: SharedMark)
     }
 
     private val dp = ctx.resources.displayMetrics.density
@@ -56,9 +58,11 @@ class PlacesPanel(
             setHintTextColor(look.muted)
             setOnEditorActionListener { v, _, _ ->
                 // Search key: go to the position typed, or the best match.
+                val shared = SharedMark.parse(query)
                 val typed = Geo.parseLatLon(query)
                 val first = results().firstOrNull()
                 when {
+                    shared != null -> pickShared(shared)
                     typed != null -> pickPosition(typed.pos)
                     first != null -> pick(first)
                     else -> hideKeyboard(v)
@@ -97,13 +101,17 @@ class PlacesPanel(
             text(box, "Type part of a name. Searching \"ramp\" with a town, like \"ramp mandurah\", finds its boat ramps.",
                 13f, look.muted, 8)
             text(box, "Or type a position, like -32.0533, 115.7491 or 32°03.198'S 115°44.946'E, in degrees, minutes or " +
-                "seconds.", 13f, look.muted, 8)
+                "seconds. A shared mark's link can be pasted here too.", 13f, look.muted, 8)
             text(box, "${places.all.size} places in WA, from OpenStreetMap and the WA Department of Transport. " +
                 "Works offline.", 12f, look.muted, 8)
             return
         }
+        SharedMark.parse(query)?.let { s -> positionRow(box, "Shared mark: ${s.name}", s.pos) { pickShared(s) }; return }
         val typed = Geo.parseLatLon(query)
-        typed?.let { positionRow(box, it) }
+        typed?.let { t ->
+            positionRow(box, "Position ${Geo.formatDdm(t.pos.lat, true)}  ${Geo.formatDdm(t.pos.lon, false)}", t.pos,
+                if (t.assumedSouth) "Taken as south" else null) { pickPosition(t.pos) }
+        }
         val hits = results()
         if (hits.isEmpty()) {
             if (typed == null) text(box, "Nothing called \"${query.trim()}\". Try fewer letters.", 13f, look.muted, 8)
@@ -112,8 +120,7 @@ class PlacesPanel(
         for (p in hits) row(box, p)
     }
 
-    private fun positionRow(box: LinearLayout, t: Geo.TypedPosition) {
-        val p = t.pos
+    private fun positionRow(box: LinearLayout, title: String, p: LatLon, note: String? = null, onPick: () -> Unit) {
         val line = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, px(8), 0, px(8))
@@ -121,15 +128,15 @@ class PlacesPanel(
                 ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, this, true)
                 ContextCompat.getDrawable(ctx, resourceId)
             }
-            setOnClickListener { pickPosition(p) }
+            setOnClickListener { onPick() }
         }
         line.addView(TextView(ctx).apply {
-            text = "Position ${Geo.formatDdm(p.lat, true)}  ${Geo.formatDdm(p.lon, false)}"
+            text = title
             textSize = 14f
             setTextColor(look.onSurface)
         })
         val sub = listOfNotNull(
-            if (t.assumedSouth) "Taken as south" else null,
+            note,
             host.boat()?.let { Geo.fromBoat(it, p) }
                 ?: host.mapCentre()?.let { Geo.fmtDist(Geo.distanceNm(it, p)) + " from map centre" },
         ).joinToString(" · ")
@@ -143,6 +150,12 @@ class PlacesPanel(
         searchBox?.let { hideKeyboard(it) }
         panel.hide()
         host.goToPosition(p)
+    }
+
+    private fun pickShared(s: SharedMark) {
+        searchBox?.let { hideKeyboard(it) }
+        panel.hide()
+        host.openShared(s)
     }
 
     private fun row(box: LinearLayout, p: Places.Place) {

@@ -178,6 +178,7 @@ dialog .acts .grow { flex: 1; }
 .two { display: flex; flex-direction: column; } .two .sub { color: var(--muted); font-size: 13px; }
 .alist { display: flex; flex-direction: column; margin: 4px -12px 0; }
 .ab { background: none; border: 0; color: var(--accent); text-align: left; font-size: 15px; padding: 10px 12px; border-radius: 20px; }
+a.ab { text-decoration: none; }
 .ab:hover { background: #8EC1E61a; }
 .srow2 { display: flex; align-items: center; width: 100%; min-height: 52px; border: 0; border-bottom: 1px solid var(--track); background: none; color: var(--on); text-align: left; font-size: 15px; padding: 8px 0; gap: 12px; }
 .srow2 span:first-child { flex: 1; }
