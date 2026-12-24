@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 @main
@@ -8,7 +9,17 @@ struct ChompChampApp: App {
                 .ignoresSafeArea()
                 .preferredColorScheme(.dark)
                 .onOpenURL { url in
-                    NotificationCenter.default.post(name: .chompOpenFile, object: url)
+                    if SharedMark.isLink(url) {
+                        PendingLink.shared = url
+                        NotificationCenter.default.post(name: .chompOpenSharedMark, object: url)
+                    } else {
+                        NotificationCenter.default.post(name: .chompOpenFile, object: url)
+                    }
+                }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    guard let url = activity.webpageURL, SharedMark.isLink(url) else { return }
+                    PendingLink.shared = url
+                    NotificationCenter.default.post(name: .chompOpenSharedMark, object: url)
                 }
         }
     }

@@ -14,6 +14,13 @@ struct PlannerView: UIViewRepresentable {
 
 extension Notification.Name {
     static let chompOpenFile = Notification.Name("au.chompchamp.openFile")
+    static let chompOpenSharedMark = Notification.Name("au.chompchamp.openSharedMark")
+}
+
+/// A shared mark link that arrived during launch, before the planner controller existed to hear the notification.
+@MainActor
+enum PendingLink {
+    static var shared: URL?
 }
 
 @MainActor
@@ -30,6 +37,8 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
     private var importReply: ((Any?, String?) -> Void)?
     private var pageLoaded = false
     private var notifyChartsWhenReady = false
+    private var pendingShared: String?
+    private var lastShared: (hash: String, at: Date)?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -60,9 +69,14 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
         content.addScriptMessageHandler(self, contentWorld: .page, name: "native")
         content.addUserScript(WKUserScript(source: Scripts.nativeBridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         NotificationCenter.default.addObserver(self, selector: #selector(openIncomingFile(_:)), name: .chompOpenFile, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(incomingSharedMark(_:)), name: .chompOpenSharedMark, object: nil)
 
         webView.load(URLRequest(url: URL(string: "\(PlannerSchemeHandler.scheme)://\(PlannerSchemeHandler.host)/index.html")!))
         log("launched; charts: \(charts.entries().map { $0.id })")
+        if let url = PendingLink.shared {
+            PendingLink.shared = nil
+            openSharedMark(url)
+        }
     }
 
     // MARK: - Planner bridge
@@ -168,6 +182,35 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
         reply(["cancelled": true], nil)
     }
 
+    // MARK: - Shared marks opened from a link
+
+    @objc private func incomingSharedMark(_ note: Notification) {
+        guard let url = note.object as? URL else { return }
+        PendingLink.shared = nil
+        openSharedMark(url)
+    }
+
+    /// A mark someone sent, from the app's chompchamp:// scheme or a universal link to the planner site.
+    private func openSharedMark(_ url: URL) {
+        guard let shared = SharedMark.parse(url.absoluteString), let fragment = shared.link().split(separator: "#").last else {
+            if url.scheme?.lowercased() == SharedMark.scheme { showAlert("Shared mark", "That link has no mark in it.") }
+            return
+        }
+        let hash = "#" + fragment
+        let now = Date()
+        // A universal link can arrive as both a user activity and an open URL; show it once.
+        if let last = lastShared, last.hash == hash, now.timeIntervalSince(last.at) < 1 { return }
+        lastShared = (hash, now)
+        if pageLoaded { showSharedMark(hash) } else { pendingShared = hash }
+    }
+
+    /// Sets the page's hash to the mark: the planner's hashchange handler shows it, as the website does.
+    private func showSharedMark(_ hash: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: hash, options: [.fragmentsAllowed]),
+              let js = String(data: data, encoding: .utf8) else { return }
+        webView.evaluateJavaScript("location.hash = \(js);")
+    }
+
     // MARK: - Files opened from Files or the share sheet
 
     @objc private func openIncomingFile(_ note: Notification) {
@@ -213,6 +256,10 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pageLoaded = true
+        if let hash = pendingShared {
+            pendingShared = nil
+            showSharedMark(hash)
+        }
         if notifyChartsWhenReady {
             notifyChartsWhenReady = false
             chartFilesChanged()
