@@ -102,6 +102,9 @@ Gotchas:
   with UHSLC hourly tide gauge data (Fremantle h175, Esperance h176, Port Hedland h169, Broome h166). Check again against
   those if you touch the astronomy: a wrong diurnal sign still looks like a tide but is worse than none at Fremantle.
 - Wind and wave data from Open-Meteo must show their credit next to them (the label beside the map's "i" while the layer is on).
+- Shared mark links open straight in the app because `https://wufle.github.io/.well-known/assetlinks.json` (its own repo,
+  `wufle/wufle.github.io`) lists the signing certificate's fingerprint. Android checks it when the app is installed. A new
+  signing key must be added there too.
 - Pref keys (`f.<mode>.*`, `layer_*`, `set_*`), overlay keys and the track format are stored on the
   user's phone. Don't rename them; keep reading old formats.
 

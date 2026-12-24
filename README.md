@@ -73,7 +73,7 @@ Also in the ☰ menu:
   self-updating, so check the [current rules](https://www.dpird.wa.gov.au/individuals/recreational-fishing/recreational-fishing-rules/recreational-bag-and-size-limits/).
 - **Share a mark:** tap a mark, then **Share**, to send its name, position and depth in a message, with a link. Whoever
   gets it can save it in the app, or see it on the web planner without installing anything. On Android the link opens
-  the web planner, which has an **Open in the app** button. The link can also be pasted into Search places.
+  the app if it's installed; some message apps show the web planner first, which has an **Open in the app** button. The link can also be pasted into Search places.
 - **Trips & catches:** tap **Record** (or start a route, or mark a catch). Hold it to stop. Keeps recording with the screen
   off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV.
 - **Wind, waves & tide:** wind streaks and sea & swell on the map, week charts, and tides worked out on the device
