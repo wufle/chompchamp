@@ -86,7 +86,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private lateinit var modeButtons: LinearLayout
 
     private var map: MapLibreMap? = null
-    private val overlays by lazy { NavOverlays(resources.displayMetrics.density, ContextCompat.getColor(this, R.color.own_vector)) }
+    private val overlays by lazy { NavOverlays(resources.displayMetrics.density, ContextCompat.getColor(this, R.color.own_vector), look.tripColour) }
     private val hazards by lazy { Hazards(this) }
     private val places by lazy { Places(this) }
     private lateinit var navigator: Navigator
@@ -2123,6 +2123,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == look.aisColourKey }) { d, i ->
                         look.aisColourKey = opts[i].first
                         ais.setColour(look.aisColour)
+                        d.dismiss()
+                        refreshDisplayPanel()
+                    }
+                    .setNegativeButton(android.R.string.cancel, null).show()
+            }
+            rows.actionRow("Saved trip colour", look.tripColours.first { it.first == look.tripColourKey }.second) {
+                val opts = look.tripColours
+                MaterialAlertDialogBuilder(this).setTitle("Saved trip colour")
+                    .setSingleChoiceItems(opts.map { it.second }.toTypedArray(), opts.indexOfFirst { it.first == look.tripColourKey }) { d, i ->
+                        look.tripColourKey = opts[i].first
+                        overlays.setTripColour(look.tripColour)
                         d.dismiss()
                         refreshDisplayPanel()
                     }
