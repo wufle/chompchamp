@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: ["android/**"]
   workflow_dispatch:
+  workflow_call:   # release.yml builds the app with this
 
 permissions:
   contents: read

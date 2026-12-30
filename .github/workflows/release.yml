@@ -1,0 +1,154 @@
+name: Release
+
+# Builds everything a release carries and, only when "publish" is ticked, publishes it.
+# The signing key stays in the repository's secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish the release (otherwise only build the files)"
+        type: boolean
+        default: false
+      notes:
+        description: "Release notes in Markdown, with a What's new list (needed to publish)"
+        type: string
+        default: ""
+      charts_run:
+        description: "Run id of a chart build to take new charts from (empty: same charts as the latest release)"
+        type: string
+        default: ""
+      relief_run:
+        description: "Run id of a relief build to take a new relief pack from (empty: same as the latest release)"
+        type: string
+        default: ""
+  # A change to this file is tried out without publishing.
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          code() { sed -n 's/.*versionCode = \([0-9]*\).*/\1/p'; }
+          GRADLE=android/app/build.gradle.kts
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' $GRADLE)
+          CODE=$(code < $GRADLE)
+          LATEST=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          OLD_CODE=$(gh api -H "Accept: application/vnd.github.raw" "repos/$GITHUB_REPOSITORY/contents/$GRADLE?ref=$LATEST" | code)
+          echo "This build: $VERSION ($CODE). Latest release: $LATEST ($OLD_CODE)."
+          [ -n "$VERSION" ] && [ -n "$CODE" ] && [ -n "$OLD_CODE" ]
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          [ "$PUBLISH" = true ] || exit 0
+
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "Releases are published from main only."
+          grep -qi "what.s new" <<< "$NOTES" || fail "The release notes need a What's new list."
+          [ "$CODE" -gt "$OLD_CODE" ] || fail "Raise versionCode above $OLD_CODE, or phones won't update."
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            fail "v$VERSION already exists. Raise versionName."
+          fi
+
+  app:
+    needs: check
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  files:
+    needs: [check, app]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: chompchamp-apk
+          path: dist
+
+      - name: Check the app is signed with the official key
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          # A build without the key is named -tempkey, so this file wouldn't exist.
+          APK="dist/chompchamp-$VERSION.apk"
+          SIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$SIGNER" verify --print-certs "$APK" | tee /tmp/certs.txt
+          WANT=$(grep -oE '([0-9A-F]{2}:){31}[0-9A-F]{2}' README.md | head -1 | tr -d : | tr A-F a-f)
+          GOT=$(sed -n 's/.*certificate SHA-256 digest: //p' /tmp/certs.txt | sort -u)
+          if [ -z "$WANT" ] || [ "$GOT" != "$WANT" ]; then
+            echo "::error::The app isn't signed with the certificate in the README."
+            exit 1
+          fi
+
+      - name: Build the planner
+        run: |
+          node web/test.mjs
+          python3 web/build.py
+          cp web/dist/chompchamp-planner.html dist/
+
+      - name: Add the charts and relief pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHARTS_RUN: ${{ inputs.charts_run }}
+          RELIEF_RUN: ${{ inputs.relief_run }}
+        run: |
+          gh release download -p '*.pmtiles' -D dist
+          if [ -n "$CHARTS_RUN" ]; then
+            find dist -name '*.pmtiles' ! -name wa-relief.pmtiles -delete
+            gh run download "$CHARTS_RUN" -n charts -D dist
+          fi
+          if [ -n "$RELIEF_RUN" ]; then
+            rm -f dist/wa-relief.pmtiles
+            gh run download "$RELIEF_RUN" -n wa-relief -D dist
+          fi
+          for id in $(python3 pipeline/scripts/sections.py --list) wa-relief; do
+            if [ "$(head -c 7 "dist/$id.pmtiles")" != PMTiles ]; then
+              echo "::error::$id.pmtiles is missing or damaged."
+              exit 1
+            fi
+          done
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/*
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: inputs.publish
+    needs: [check, files]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-files
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.check.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          printf '%s\n' "$NOTES" > /tmp/notes.md
+          gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --latest \
+            --title "ChompChamp $VERSION" --notes-file /tmp/notes.md
