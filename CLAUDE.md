@@ -70,6 +70,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `Places.kt`, `PlacesPanel.kt` | Place names from `assets/places.geojson`: map labels (shown by rank and zoom) and the Search places panel |
 | `SettingsPanel.kt`, `Settings.kt`, `Appearance.kt` | Docked panel (Layers, Display); behaviour options; size, opacity, palette |
 | `ChartReader.kt`, `ChartSet.kt` | Land, depth and zones at a point, read from one chart file; all the installed chart sections together (mirror the planner's `ChartReader`, `ChartSet`) |
+| `FixAge.kt` | How long a position stays good. Past that (`fixOld` in `MainActivity`) the boat is faint, the banner says how old it is, and `lastPos()` is null |
 | `Navigator.kt`, `Geo.kt` | Guidance, drift, track; geodesy and formatting |
 | `Storage.kt`, `UserData.kt`, `Photos.kt` | JSON persistence; backup/GPX; mark photos (not in backups yet) |
 
@@ -99,6 +100,8 @@ Gotchas:
 - A catch belongs to a trip by its time, not by an id. Trip ids are `trip-<start ms>`, so saving one twice is harmless.
 - Snapshots leave out trips and catches on purpose: loading an old one must not wipe newer trips.
 - `onLocationChanged` also runs with the screen off: no `queryRenderedFeatures` or other map work unless `started`.
+- Off screen the map isn't updated and, unless a trip is recording, Android stops the GPS. Coming back, an old position must never pass
+  for the current one: go through `lastPos()` / `freshFix()`, not `lastFix`.
 - A mark with no `group` key came from an older file: on merge keep the existing group (`groupKnown`).
 - `Tides.kt` phase offsets (K1 -90°, O1 +90° ...) and the EOT20 phase sign (atan2(imag, real)) were settled by comparing
   with UHSLC hourly tide gauge data (Fremantle h175, Esperance h176, Port Hedland h169, Broome h166). Check again against

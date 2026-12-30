@@ -164,6 +164,10 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var mode = AppMode.CHART
     private var locationActive = false
     private var lastFix: Location? = null
+    /** [lastFix] is too old to be where the boat is now ([checkFix]): the boat is drawn faint and nothing uses the position. */
+    private var fixOld = false
+    /** Put the boat straight at the next fix, without sliding there from where it was before the app was left. */
+    private var snapNext = false
     private var lastNav: NavData? = null
     private var currentZone: String? = null
     private var anchor: LatLon? = null
@@ -352,7 +356,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         applyAppearance()
         // Tap the alert banner for full zone details (with links to the legal orders).
         zoneBanner.setOnClickListener {
-            lastFix?.let { showZoneInfo(LatLng(it.latitude, it.longitude), always = true) }
+            lastPos()?.let { showZoneInfo(LatLng(it.lat, it.lon), always = true) }
         }
 
         mapView.getMapAsync { m ->
@@ -485,7 +489,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     /** Your boat's velocity vector from the last fix (Vectors): on each fix, and when the zoom changes which marks fit. */
     private fun updateOwnVector() {
         val m = map ?: return
-        val f = lastFix
+        val f = freshFix()
         val sog = f?.takeIf { it.hasSpeed() }?.let { it.speed * Geo.KN_PER_MS }
         val cog = f?.takeIf { it.hasBearing() && it.speed > 0.5f }?.bearing?.toDouble()
         val v = if (f == null || sog == null || cog == null) null
@@ -509,7 +513,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             AppMode.CHART -> {
                 val ms = measure
                 if (ms == null && !look.showMeasureButton) { modePanel.visibility = View.GONE; placeScaleBar(); return }
-                summary = ms?.summary(lastFix?.takeIf { it.hasSpeed() }?.let { it.speed * Geo.KN_PER_MS }).orEmpty()
+                summary = ms?.summary(freshFix()?.takeIf { it.hasSpeed() }?.let { it.speed * Geo.KN_PER_MS }).orEmpty()
                 actions = if (ms == null) listOf(
                     ModeAction(R.drawable.ic_ruler, "Measure", "Measure bearing and distance (EBL / VRM)") { openMeasure() },
                 ) else listOf(
@@ -542,7 +546,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 val t = navigator.target
                 summary = if (t != null) {
                     "→ ${t.name.ifBlank { "WP ${navigator.activeIndex + 1}" }}  (${navigator.activeIndex + 1} of ${navigator.route?.waypoints?.size})" +
-                        (n?.let { "\n${Geo.fmtDist(it.dtwNm)} · ${Geo.fmtBearing(it.bearing)} · ${Geo.fmtDist(it.remainNm)} to go" } ?: "")
+                        (n?.let { "\n${Geo.fmtDist(it.dtwNm)} · ${Geo.fmtBearing(it.bearing)} · ${Geo.fmtDist(it.remainNm)} to go" }
+                            ?: if (lastPos() == null) "\nWaiting for a GPS fix" else "")
                 } else "No active route"
                 actions = listOf(
                     ModeAction(R.drawable.ic_skip_prev, "Back", "Previous waypoint") { if (navigator.previous(lastPos())) navChanged() },
@@ -552,7 +557,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             }
             AppMode.FISH -> {
                 val d = drift.drift()
-                summary = (d?.let {
+                summary = (if (lastPos() == null) "Waiting for a GPS fix" else d?.let {
                     if (it.first < 0.05) "Not drifting"
                     else "Drift ${Units.speedText(it.first)} → ${Geo.fmtBearing(it.second)}  " +
                         "(line shows ${settings.driftProjectMin.toInt()} min)"
@@ -840,7 +845,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (mode != AppMode.NAVIGATE) modeAfterNav = if (mode == AppMode.FISH) AppMode.FISH else AppMode.CHART
         setMode(AppMode.NAVIGATE)
         if (settings.autoStartTrip && !recording) startTrip("Recording this trip")
-        lastFix?.let { onLocationChanged(it) }
+        freshFix()?.let { onLocationChanged(it) }
     }
 
     private fun stopNavigation() {
@@ -866,7 +871,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun navChanged() {
         lastNav = null
-        lastFix?.let { onLocationChanged(it) } ?: run { refreshOverlays(); refreshModePanel() }
+        freshFix()?.let { onLocationChanged(it) } ?: run { refreshOverlays(); refreshModePanel() }
     }
 
     // =========================================================================
@@ -1396,7 +1401,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         recordingSince = System.currentTimeMillis()
         recordingChanged(ask = true)
         ticker.removeCallbacks(tick); ticker.post(tick)
-        lastFix?.let { recordTrack(it, LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * Geo.KN_PER_MS else null) }
+        freshFix()?.let { recordTrack(it, LatLon(it.latitude, it.longitude), if (it.hasSpeed()) it.speed * Geo.KN_PER_MS else null) }
         if (quiet) return
         snack(message ?: if (look.showRecordButton) "Recording a trip. To stop, press and hold the red light." else "Recording a trip.")
             .setAction("Undo") { recording = false; clearTrack(); recordingChanged() }
@@ -2728,7 +2733,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun addBoatImage(style: Style) {
         val px = (56 * resources.displayMetrics.density * look.boatScale).toInt()
-        style.addImage(BOAT_IMAGE, boatIcons.draw(look.boatShape, look.boatColourKey, px, look.boatAlpha))
+        style.addImage(BOAT_IMAGE, boatIcons.draw(look.boatShape, look.boatColourKey, px,
+            look.boatAlpha * if (fixOld) OLD_FIX_ALPHA else 1f))
     }
 
     /** Redraw the boat after a change of shape, colour, size or opacity. */
@@ -2747,18 +2753,92 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    private fun lastPos() = lastFix?.let { LatLon(it.latitude, it.longitude) }
+    /** The last fix, unless it's too old to go by. */
+    private fun freshFix() = lastFix?.takeIf { !fixOld }
+
+    /** Where the boat is, or null without a recent fix. */
+    private fun lastPos() = freshFix()?.let { LatLon(it.latitude, it.longitude) }
+
+    /** Since the fix was taken, by the clock that runs from start-up: the time of day can be changed. */
+    private fun ageMs(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
+
+    private val fixCheck = Runnable { checkFix() }
+
+    /** Is the last fix still good? Runs on each fix and again when it would go old, then every second to count its age. */
+    private fun checkFix(redraw: Boolean = false) {
+        ticker.removeCallbacks(fixCheck)
+        val f = lastFix ?: return
+        val left = FixAge.limitMs(f.provider == LocationManager.GPS_PROVIDER) - ageMs(f)
+        val old = left <= 0
+        val changed = old != fixOld
+        fixOld = old
+        if (!started) return
+        if (changed || redraw) {
+            updateBoatIcon()
+            if (old) clearLive()
+        }
+        if (old) {
+            fields.set(DataField.TIME, SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()))
+            updateBanner()
+        }
+        ticker.postDelayed(fixCheck, if (old) 1000 else left + 50)
+    }
+
+    /** The fix went old: take away everything worked out from it, so none of it passes for now. */
+    private fun clearLive() {
+        for (f in DataField.entries) if (f !in KEPT_WITHOUT_FIX) fields.set(f, f.placeholder)
+        lastNav = null
+        zoneAlert = null
+        overlays.setNavLine(null, null)
+        overlays.setDrift(null, null)
+        updateOwnVector()
+        if (measure != null) measureView.invalidate()
+        refreshModePanel()
+    }
+
+    /** Move the boat on the map. [snap]: straight there. MapLibre otherwise slides it over up to 2 seconds. */
+    private fun moveBoat(location: Location, snap: Boolean) {
+        val lc = map?.locationComponent?.takeIf { locationActive } ?: return
+        // A "look ahead" update is timed to arrive at the location's own time; one long past means at once.
+        if (snap) lc.forceLocationUpdate(listOf(Location(location).apply { time = 0 }), true)
+        else lc.forceLocationUpdate(location)
+    }
+
+    /** Back on screen: the map still has the boat where it was when the app was left. */
+    private fun catchUpBoat() {
+        snapNext = true
+        checkFix(redraw = true)
+        freshFix()?.let { onLocationChanged(it) }   // came in while off screen (recording a trip)
+    }
+
+    /** Another app may have had a fix in the meantime: use it if it's recent, rather than wait for our own. */
+    @SuppressLint("MissingPermission")
+    private fun useRecentFix() {
+        if (!hasLocationPermission()) return
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+            val l = runCatching { lm.getLastKnownLocation(provider) }.getOrNull() ?: continue
+            if (ageMs(l) >= FixAge.limitMs(provider == LocationManager.GPS_PROVIDER)) continue
+            val had = lastFix
+            if (had == null || l.elapsedRealtimeNanos > had.elapsedRealtimeNanos) onLocationChanged(l)
+        }
+    }
 
     override fun onLocationChanged(location: Location) {
-        val m = map ?: return
+        if (map == null) return
         // Prefer GPS; ignore a coarse network fix if a GPS fix arrived recently.
         val prev = lastFix
         if (prev != null && prev !== location && location.provider == LocationManager.NETWORK_PROVIDER &&
             prev.provider == LocationManager.GPS_PROVIDER && location.time - prev.time < 10_000) return
         lastFix = location
+        val snap = snapNext || fixOld
+        checkFix()
         // With the screen off there's no map to update, only the trip log, guidance and anchor alarm.
-        if (locationActive && started) m.locationComponent.forceLocationUpdate(location)
-        if (started) updateOwnVector()
+        if (started) {
+            moveBoat(location, snap)
+            if (!fixOld) snapNext = false
+            updateOwnVector()
+        }
 
         val pos = LatLon(location.latitude, location.longitude)
         val sog = if (location.hasSpeed()) location.speed * Geo.KN_PER_MS else null
@@ -2774,6 +2854,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val pts = ArrayList(track.points)
             io.execute { store.saveTrack(pts) }
         }
+        if (fixOld) return   // delivered late: it belongs in the trip log, but it's not where the boat is
+        // Drift is over a short time: don't average it across a gap.
+        if (prev != null && location.time - prev.time > DRIFT_GAP_MS) drift.reset()
         drift.add(location.time, pos, settings.driftWindowSec)
 
         // Navigation
@@ -3319,7 +3402,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val r = chartAt(pos.lat, pos.lon)
             runOnUiThread {
                 lookingUp = false
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed || fixOld) return@runOnUiThread
                 val here = LatLng(pos.lat, pos.lon)
                 // Kept in metres (marks and catches save it so); shown in the depth unit.
                 if (started) fields.set(DataField.DEPTH, Units.depthBand(r?.let { depthOf(it) } ?: renderedDepthAt(here)))
@@ -3367,7 +3450,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 "⚓ ANCHOR DRAGGING\n${Units.short(dist)} from anchor" to look.info
             } else null
         } else null
-        val alert = anchorAlert ?: zoneAlert
+        val old = lastFix?.takeIf { fixOld }?.let { getString(R.string.old_position_banner, FixAge.text(ageMs(it))) to look.info }
+        val alert = old ?: anchorAlert ?: zoneAlert
         if (alert == null) {
             zoneBanner.visibility = View.GONE
         } else {
@@ -3416,6 +3500,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         super.onStart()
         mapView.onStart()
         started = true
+        catchUpBoat()
         finishStaleTrip()
         overlays.setTrack(visibleTrack())   // may have grown while the screen was off
         updateAis()
@@ -3433,7 +3518,12 @@ class MainActivity : AppCompatActivity(), LocationListener {
     override fun onResume() {
         super.onResume()
         mapView.onResume()
-        if (locationActive) { requestUpdates(); updateRecording(ask = false) }
+        if (locationActive) {
+            // Asking again stops the GPS for a moment, so not while it's still going (recording a trip).
+            if (lastFix?.let { it.provider == LocationManager.GPS_PROVIDER && ageMs(it) < 5_000 } != true) requestUpdates()
+            useRecentFix()
+            updateRecording(ask = false)
+        }
         updater.resume()
     }
     override fun onPause() { super.onPause(); mapView.onPause() }
@@ -3445,6 +3535,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         updater.stopPolling()
         ticker.removeCallbacks(tick)
         ticker.removeCallbacks(chartOfferLater)
+        ticker.removeCallbacks(fixCheck)
         updateRecordButton()   // stops the light's animation while off screen
         mapView.onStop()
         val pts = ArrayList(track.points)
@@ -3463,6 +3554,11 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     companion object {
         private val AUTO_NAME = Regex("Mark \\d+")
+        /** How faint the boat is while its position is old. */
+        private const val OLD_FIX_ALPHA = 0.4f
+        private const val DRIFT_GAP_MS = 60_000L
+        /** Data fields that don't come from where the boat is now. */
+        private val KEPT_WITHOUT_FIX = setOf(DataField.TIME, DataField.TRIP, DataField.TRIP_AVG, DataField.TRIP_MAX)
         /** Catches listed in a mark's window before they fold into one row. */
         private const val SHOWN_CATCHES = 4
         private const val GITHUB_URL = "https://github.com/wufle/chompchamp"
