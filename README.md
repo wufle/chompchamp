@@ -230,6 +230,9 @@ branding/    Logo; make_icon.py writes the launcher icons
   `pipeline/scripts/`.
 - **Workflows:** *Build WA chart data* and *Build WA reef relief pack* make artifacts, and only publish a release if
   **publish** is ticked.
+- **Release:** *Release* builds and signs the app and planner, adds the charts and relief pack from the latest release (or
+  from the `charts_run` / `relief_run` build), and only publishes if **publish** is ticked. It needs release notes, a new
+  `versionName` and a higher `versionCode`.
 - **Planner:** `python3 web/build.py`, test with `node web/test.mjs`, publish with `gh workflow run planner.yml -f deploy=true`.
 
 Outside the detailed areas (`REGIONS` in `pipeline/scripts/build_metro.py`) the 250 m grid is smoothed before contouring: it looks better but adds no detail.

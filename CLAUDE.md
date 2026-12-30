@@ -6,8 +6,8 @@ README.md covers features, signing, data sources/licences and zone classificatio
 
 ## Project rules
 
-- **Never publish a release unless asked.** No `gh release create`, and no data workflow with
-  `publish=true`. Normal pushes and artifact-only builds are fine.
+- **Never publish a release unless asked.** No `gh release create`, and no data or release
+  workflow with `publish=true`. Normal pushes and artifact-only builds are fine.
 - **Release notes always include a brief summary of changes** since the previous release: a short "What's new" list
   in plain words, near the top. Every release also carries all the files the README lists.
 - **Plain commit messages.** Never add session links, `Claude-Session:` or Claude `Co-Authored-By:` lines to
@@ -28,6 +28,8 @@ There is no Java, Android SDK, GDAL or tippecanoe on the dev machine, so **CI is
 - Push to `android/**` -> `android.yml` -> artifact `chompchamp-apk` (7 days). Add `[skip ci]` if no build is needed.
 - `gh workflow run chart-data.yml -f publish=false` -> artifact `charts` (one `<section>.pmtiles` per chart section).
 - `gh workflow run relief-data.yml -f publish=false` -> artifact `wa-relief`.
+- `gh workflow run release.yml -F notes=@notes.md -f publish=true` -> the whole release, signed on GitHub (only when asked).
+  With `publish=false` -> artifact `release-files`. After new charts, add `-f charts_run=<run id>` (and `relief_run`).
 - Check a build: `gh run view <id> --log-failed | grep -E " e: |error:"`.
 
 Bump `versionCode` and `versionName` in `android/app/build.gradle.kts` for every APK the user will install.
