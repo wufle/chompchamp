@@ -42,6 +42,8 @@ class ChartReader(private val file: File) {
     )
 
     private var archive: Archive? = null
+    /** When the file on disk was last checked for a new version (System.nanoTime). */
+    private var looked = 0L
     private val tiles = object : LinkedHashMap<Long, Map<String, Layer>?>(64, 0.75f, true) {
         override fun removeEldestEntry(e: MutableMap.MutableEntry<Long, Map<String, Layer>?>) = size > 48
     }
@@ -92,6 +94,10 @@ class ChartReader(private val file: File) {
     }
 
     private fun open(): Archive? {
+        // Looking at the file on disk is slow next to reading a kept tile, and a route check asks every 10 m.
+        val now = System.nanoTime()
+        archive?.let { if (now - looked < LOOK_NS) return it }
+        looked = now
         val stamp = file.length() to file.lastModified()
         archive?.let { if (it.stamp == stamp) return it }
         reset()
@@ -332,6 +338,7 @@ class ChartReader(private val file: File) {
 
     companion object {
         private val WANT = setOf("land", "depth", "zones", "source")
+        private const val LOOK_NS = 1_000_000_000L
 
         private fun i32(h: ByteArray, o: Int): Int {
             var v = 0

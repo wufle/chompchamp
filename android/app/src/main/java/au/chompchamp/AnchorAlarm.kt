@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.media.ToneGenerator
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.core.app.NotificationCompat
@@ -26,6 +27,7 @@ class AnchorAlarm(private val ctx: Context) {
     private var tone: ToneGenerator? = null
     private var on = false
     private var said: String? = null
+    private var lastPulse = 0L
 
     /** Is the phone's alarm volume turned right down? */
     val muted get() = ctx.getSystemService(AudioManager::class.java)?.getStreamVolume(AudioManager.STREAM_ALARM) == 0
@@ -34,17 +36,22 @@ class AnchorAlarm(private val ctx: Context) {
     fun sound(title: String, text: String) {
         if (!on) { on = true; closed(false) }
         if (player == null && tone == null) startSound()
-        tone?.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 3000)
+        if (said != "$title\n$text") { said = "$title\n$text"; notify(title, text) }
+        // Called on every fix too: let the last beep and buzz finish.
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastPulse < PULSE_MS) return
+        lastPulse = now
+        tone?.startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 2500)
         // Once more each time rather than on repeat: Android can stop a repeating one when the screen goes off.
         @Suppress("DEPRECATION")
         ctx.getSystemService(Vibrator::class.java)?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 300, 600, 300, 600), -1), attrs)
-        if (said != "$title\n$text") { said = "$title\n$text"; notify(title, text) }
     }
 
     fun stop() {
         if (!on) return
         on = false
         said = null
+        lastPulse = 0L
         player?.let { p -> runCatching { p.stop() }; p.release() }
         player = null
         tone?.release()
@@ -110,6 +117,7 @@ class AnchorAlarm(private val ctx: Context) {
     companion object {
         private const val CHANNEL = "anchor"
         private const val ALARM_ID = 2
+        private const val PULSE_MS = 3_000L
         private const val CLOSED_ID = 3
     }
 }
