@@ -164,6 +164,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var mode = AppMode.CHART
     private var locationActive = false
     private var lastFix: Location? = null
+    /** When [lastFix] came in, by [SystemClock.elapsedRealtime]. */
+    private var lastFixAt = 0L
     /** [lastFix] is too old to be where the boat is now ([checkFix]). */
     private var fixOld = false
     /** [lastFix] is too rough to go by ([FixAge.rough]). */
@@ -2909,7 +2911,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val lm = getSystemService(LocationManager::class.java) ?: return
         lm.removeUpdates(this)
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
-            if (lm.isProviderEnabled(provider)) lm.requestLocationUpdates(provider, 1000L, 0f, this)
+            // Also when it's off just now: fixes then start by themselves when Location is turned on.
+            if (provider in lm.allProviders) lm.requestLocationUpdates(provider, 1000L, 0f, this)
         }
     }
 
@@ -2921,8 +2924,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
     /** Where the boat is, or null without a recent, good fix. */
     private fun lastPos() = freshFix()?.let { LatLon(it.latitude, it.longitude) }
 
-    /** Since the fix was taken, by the clock that runs from start-up: the time of day can be changed. */
-    private fun ageMs(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
+    /**
+     * How old the last fix is, by the clock that runs from start-up (the time of day can be changed). The longer of since
+     * it was taken (it may have come late) and since it came in (some GPS chips stamp it with a time in the future).
+     */
+    private fun lastFixAgeMs(): Long {
+        val f = lastFix ?: return Long.MAX_VALUE
+        return maxOf(takenAgoMs(f), SystemClock.elapsedRealtime() - lastFixAt)
+    }
+    private fun takenAgoMs(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
     private val fixCheck = Runnable { checkFix() }
     private var wasBad = false
@@ -2931,7 +2941,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun checkFix(redraw: Boolean = false) {
         ticker.removeCallbacks(fixCheck)
         val f = lastFix ?: return
-        val left = FixAge.limitMs(f.provider == LocationManager.GPS_PROVIDER) - ageMs(f)
+        val left = FixAge.limitMs(f.provider == LocationManager.GPS_PROVIDER) - lastFixAgeMs()
         val old = left <= 0
         fixOld = old
         val changed = fixBad != wasBad
@@ -2972,7 +2982,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun catchUpBoat() {
         snapNext = true
         checkFix(redraw = true)
-        freshFix()?.let { onLocationChanged(it) }   // came in while off screen (recording a trip)
+        // It may have come in while off screen (recording a trip). Even if it's old by now, it's where the boat was last.
+        val f = lastFix ?: return
+        if (fixOld) moveBoat(f, snap = true) else onLocationChanged(f)
     }
 
     /** Another app may have had a fix in the meantime: use it if it's recent, rather than wait for our own. */
@@ -2982,7 +2994,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val lm = getSystemService(LocationManager::class.java) ?: return
         for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             val l = runCatching { lm.getLastKnownLocation(provider) }.getOrNull() ?: continue
-            if (ageMs(l) >= FixAge.limitMs(provider == LocationManager.GPS_PROVIDER)) continue
+            if (takenAgoMs(l) !in 0 until FixAge.limitMs(provider == LocationManager.GPS_PROVIDER)) continue
             val had = lastFix
             if (had == null || l.elapsedRealtimeNanos > had.elapsedRealtimeNanos) onLocationChanged(l)
         }
@@ -2994,8 +3006,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val prev = lastFix
         val rough = FixAge.rough(location.provider == LocationManager.GPS_PROVIDER, accuracyOf(location))
         if (prev != null && prev !== location &&
-            !FixAge.replaces(rough, accuracyOf(location), fixRough, accuracyOf(prev), ageMs(prev))) return
+            !FixAge.replaces(rough, accuracyOf(location), fixRough, accuracyOf(prev), lastFixAgeMs())) return
         val afterRough = fixRough
+        if (location !== prev) lastFixAt = SystemClock.elapsedRealtime()
         lastFix = location
         fixRough = rough
         val snap = snapNext || fixOld || afterRough
@@ -3633,7 +3646,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             locationActive && !hasPreciseLocation() && hasLocationPermission() -> getString(R.string.approximate_banner) to look.info
             f != null && fixRough -> getString(R.string.rough_position_banner,
                 Geo.fmtDist((accuracyOf(f) ?: FixAge.ROUGH_M) / Geo.M_PER_NM)) to look.info
-            f != null && fixOld -> getString(R.string.old_position_banner, FixAge.text(ageMs(f))) to look.info
+            f != null && fixOld -> getString(R.string.old_position_banner, FixAge.text(lastFixAgeMs())) to look.info
             else -> null
         }
         bannerTap = when {
@@ -3710,7 +3723,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapView.onResume()
         if (locationActive) {
             // Asking again stops the GPS for a moment, so not while it's still going (recording a trip).
-            if (lastFix?.let { !fixRough && ageMs(it) < 5_000 } != true) requestUpdates()
+            if (lastFix == null || fixRough || lastFixAgeMs() >= 5_000) requestUpdates()
             useRecentFix()
             updateRecording(ask = false)
         }

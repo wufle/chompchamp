@@ -342,7 +342,7 @@
     if (w && w.state === 'dragging') alert = [`⚓ ANCHOR DRAGGING\n${C.Units.short(w.distM)} from anchor · ${hush}`, 'info'];
     else if (w && w.state === 'nogps') alert = [`⚓ ANCHOR ALARM CAN'T SEE\nNo good GPS for ${C.ageText(performance.now() - w.lastSeen)} · ${hush}`, 'info'];
     else if (f && gps.rough) alert = [`Waiting for GPS\nRough position only, within about ${C.fmtNm(f.acc / 1852)}`, 'info'];
-    else if (f && !p) alert = [`Waiting for GPS\nBoat shown where it was ${C.ageText(Date.now() - f.t)} ago`, 'info'];
+    else if (f && !p) alert = [`Waiting for GPS\nPosition is ${C.ageText(Date.now() - f.t)} old`, 'info'];
     if (!alert && gps.zone && p) alert = gps.zone.notake ? [`⚠ NO FISHING ZONE\n${gps.zone.name}`, 'danger'] : [`Restricted area\n${gps.zone.name}`, 'warn'];
     b.hidden = !alert;
     if (alert) { b.textContent = alert[0]; b.className = alert[1]; }
