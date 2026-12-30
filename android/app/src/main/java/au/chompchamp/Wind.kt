@@ -64,6 +64,12 @@ class WindForecast(
 ) {
     val tEnd get() = t0 + (hours - 1) * HOUR
 
+    /** "13 h old", "3 days old", once it's old enough to say so: newer forecasts have come out since. Same as forecastOld in core.js. */
+    fun oldText(now: Long): String? {
+        val h = (now - fetched) / HOUR
+        return if (h < OLD_H) null else if (h < 48) "$h h old" else "${h / 24} days old"
+    }
+
     fun covers(lat: Double, lon: Double) = lat in s..n && lon in w..e
 
     /** Bilinear in space, linear in time. Null outside the grid or the forecast's hours. */
@@ -165,6 +171,8 @@ class WindForecast(
 
     companion object {
         const val HOUR = 3_600_000L
+        /** A forecast is fetched again after 3 h when online, and the models run every 6: this old, it has missed at least one. */
+        const val OLD_H = 12
         private const val VERSION = 2
 
         fun load(f: File): WindForecast? = runCatching {
