@@ -92,6 +92,21 @@ class Appearance(private val ctx: Context, private val prefs: SharedPreferences)
         set(v) = prefs.edit().putString("ais_colour", v).apply()
     val aisColour get() = ContextCompat.getColor(ctx, aisColours.first { it.first == aisColourKey }.third)
 
+    /** Saved trip line colours: stored key to label and colour. The first is the default. */
+    val tripColours = listOf(
+        Triple("purple", "Dark purple", R.color.trip_purple),
+        Triple("blue", "Blue", R.color.trip_blue),
+        Triple("teal", "Teal", R.color.trip_teal),
+        Triple("green", "Green", R.color.trip_green),
+        Triple("red", "Red", R.color.trip_red),
+        Triple("black", "Black", R.color.trip_black),
+        Triple("white", "White", R.color.trip_white),
+    )
+    var tripColourKey: String
+        get() = prefs.getString("ui_trip_colour", null)?.takeIf { k -> tripColours.any { it.first == k } } ?: tripColours[0].first
+        set(v) = prefs.edit().putString("ui_trip_colour", v).apply()
+    val tripColour get() = ContextCompat.getColor(ctx, tripColours.first { it.first == tripColourKey }.third)
+
     // ---- Palette ---------------------------------------------------------------
 
     val surface = ContextCompat.getColor(ctx, R.color.ui_surface)

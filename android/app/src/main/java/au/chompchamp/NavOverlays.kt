@@ -46,9 +46,10 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
+import java.util.Locale
 
 /** Our own drawn layers on top of the chart: track, route, nav line, drift, marks, anchor, your boat's velocity vector. */
-class NavOverlays(private val dp: Float, private val vectorColour: Int) {
+class NavOverlays(private val dp: Float, private val vectorColour: Int, private var tripColour: Int) {
     private var style: Style? = null
     private var catchScale = 1f
     private var vectorScale = 1f
@@ -61,7 +62,6 @@ class NavOverlays(private val dp: Float, private val vectorColour: Int) {
         const val CATCH_PHOTOS = "catches-photo"
         const val OWN_VECTOR = "own-vector"
         const val OWN_VECTOR_MARKS = "own-vector-marks"
-        private const val TRIP_BLUE = "#1e88e5"
         private const val FONT = "Noto Sans Regular"
         private const val MAGENTA = "#d81b60"
     }
@@ -76,7 +76,7 @@ class NavOverlays(private val dp: Float, private val vectorColour: Int) {
         s.addLayer(FillLayer("anchor-fill", "anchor").withProperties(fillColor("#1565c0"), fillOpacity(0.12f)))
         s.addLayer(LineLayer("anchor-line", "anchor").withProperties(lineColor("#1565c0"), lineWidth(2f)))
         s.addLayer(LineLayer("trip-line", "trip").withProperties(
-            lineColor(TRIP_BLUE), lineWidth(2.5f), lineCap(Property.LINE_CAP_ROUND)))
+            lineColor(tripColour), lineWidth(2.5f), lineCap(Property.LINE_CAP_ROUND)))
         s.addLayer(LineLayer("track-line", "track").withProperties(
             lineColor("#7b1fa2"), lineWidth(2f), lineOpacity(0.75f)))
         s.addLayer(LineLayer("route-line", "route-line").withProperties(
@@ -199,11 +199,19 @@ class NavOverlays(private val dp: Float, private val vectorColour: Int) {
     /** A saved trip: one line per stretch, a small dot at the start and a bigger one at the end. */
     fun setTrip(parts: List<List<LatLon>>) {
         set("trip", parts.filter { it.size >= 2 }.map { line(it) })
-        tripEnds = if (parts.isEmpty()) emptyList() else listOf(dot(parts.first().first(), 4, "#ffffff"), dot(parts.last().last(), 5, TRIP_BLUE))
+        tripEnds = if (parts.isEmpty()) null else parts.first().first() to parts.last().last()
         setTripCursor(null)
     }
 
-    private var tripEnds: List<Feature> = emptyList()
+    private var tripEnds: Pair<LatLon, LatLon>? = null
+    private var tripCursor: LatLon? = null
+
+    /** The saved trip's line and end dot (Display). */
+    fun setTripColour(colour: Int) {
+        tripColour = colour
+        loaded()?.getLayer("trip-line")?.setProperties(lineColor(colour))
+        drawTripDots()
+    }
 
     private fun dot(p: LatLon, radius: Int, color: String) = Feature.fromGeometry(pt(p)).apply {
         addNumberProperty("r", radius)
@@ -211,7 +219,15 @@ class NavOverlays(private val dp: Float, private val vectorColour: Int) {
     }
 
     /** Where the boat was at the moment picked on the speed chart. */
-    fun setTripCursor(p: LatLon?) = set("trip-dots", tripEnds + listOfNotNull(p?.let { dot(it, 7, MAGENTA) }))
+    fun setTripCursor(p: LatLon?) {
+        tripCursor = p
+        drawTripDots()
+    }
+
+    private fun drawTripDots() = set("trip-dots", listOfNotNull(
+        tripEnds?.let { dot(it.first, 4, "#ffffff") },
+        tripEnds?.let { dot(it.second, 5, String.format(Locale.ROOT, "#%06X", tripColour and 0xFFFFFF)) },
+        tripCursor?.let { dot(it, 7, MAGENTA) }))
 
     fun setCatches(list: List<Catch>, bubble: (String) -> Bitmap?) = set(CATCHES, list.mapNotNull { c ->
         c.pos?.let {

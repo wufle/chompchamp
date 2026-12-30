@@ -75,7 +75,8 @@ Also in the ☰ menu:
   gets it can save it in the app, or see it on the web planner without installing anything. On Android the link opens
   the app if it's installed; some message apps show the web planner first, which has an **Open in the app** button. The link can also be pasted into Search places.
 - **Trips & catches:** tap **Record** (or start a route, or mark a catch). Hold it to stop. Keeps recording with the screen
-  off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV.
+  off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV. Pick the line colour of a trip shown
+  on the map in Display.
 - **Wind, waves & tide:** wind streaks and sea & swell on the map, week charts, and tides worked out on the device
   (EOT20; within ~0.1 m of the Fremantle, Esperance, Port Hedland and Broome gauges). Forecasts download for the area on
   screen and are kept for offline use.
