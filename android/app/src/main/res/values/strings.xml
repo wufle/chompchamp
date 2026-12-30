@@ -7,7 +7,7 @@
     <string name="import_failed">Import failed: %1$s</string>
     <string name="no_fishing_banner">⚠ NO FISHING ZONE\n%1$s</string>
     <string name="restricted_banner">Restricted area\n%1$s</string>
-    <string name="old_position_banner">Waiting for GPS\nBoat shown where it was %1$s ago</string>
+    <string name="old_position_banner">Waiting for GPS\nPosition is %1$s old</string>
     <string name="location_needed">Location permission is needed to show your boat.</string>
     <string name="menu">Menu</string>
     <string name="mode">Mode</string>
