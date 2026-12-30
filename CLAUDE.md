@@ -55,7 +55,7 @@ user which they need. The style must also cope with older charts that lack a new
 | `MarkGroups.kt`, `MarksPanel.kt` | Mark groups: storage; show/hide panel and bulk edits. Group "" = Ungrouped |
 | `SharedMark.kt` | A mark as a link and message to send, and reading one back. Position, name and depth go after the `#`, so the server never sees them. People keep old messages: keep reading the format |
 | `Trips.kt`, `TripsPanel.kt`, `SpeedChartView.kt` | Trips, stats, catch log storage and export; docked panel; speed chart |
-| `CatchDialogs.kt`, `CatchLimits.kt`, `TrackService.kt` | Catch entry and viewing; bag/size checks for a catch (warns before keeping); foreground service for recording with the screen off |
+| `CatchDialogs.kt`, `CatchLimits.kt`, `TrackService.kt` | Catch entry and viewing; bag/size checks for a catch (warns before keeping); foreground service for recording and the anchor alarm with the screen off |
 | `Ais.kt` | Vessels from Open Waters AIS (polling, parsing, map layers). Never store or export its data (AISHub terms). Its User-Agent carries the repo link, which Open Waters requires from 2027 |
 | `BagLimits.kt`, `BagLimitsPanel.kt` | Bag and size limits: data and area lookup; docked searchable panel |
 | `OfflineAreas.kt`, `OfflinePanel.kt` | Save online imagery (satellite, reef relief) for a box as MBTiles, one file per area and layer, never written after; docked panel |
@@ -70,7 +70,10 @@ user which they need. The style must also cope with older charts that lack a new
 | `Places.kt`, `PlacesPanel.kt` | Place names from `assets/places.geojson`: map labels (shown by rank and zoom) and the Search places panel |
 | `SettingsPanel.kt`, `Settings.kt`, `Appearance.kt` | Docked panel (Layers, Display); behaviour options; size, opacity, palette |
 | `ChartReader.kt`, `ChartSet.kt` | Land, depth and zones at a point, read from one chart file; all the installed chart sections together (mirror the planner's `ChartReader`, `ChartSet`) |
-| `FixAge.kt` | How long a position stays good. Past that (`fixOld` in `MainActivity`) the boat is faint, the banner says how old it is, and `lastPos()` is null |
+| `FixAge.kt` | Which positions are good, and for how long. Old or rough ones (`fixBad` in `MainActivity`; anything from the phone network is rough) make the boat faint, the banner says why, and `lastPos()` is null |
+| `AnchorWatch.kt`, `AnchorAlarm.kt` | Anchor alarm: when it goes off (dragging, or no good GPS for a minute) and silencing; the sound, vibration and notification |
+| `Session.kt` | Mode, route being followed and anchor, saved in `data/session.json` as they change, so they carry on after Android restarts the screen or closes the app. Not in backups |
+| `RouteCheck.kt` | Route check: walks the legs through the chart file every 10 m, plus wrecks and rocks from `hazards.geojson` (same as `checkRoute` in `core.js`) |
 | `Navigator.kt`, `Geo.kt` | Guidance, drift, track; geodesy and formatting |
 | `Storage.kt`, `UserData.kt`, `Photos.kt` | JSON persistence; backup/GPX; mark photos (not in backups yet) |
 
@@ -82,8 +85,8 @@ bundled `assets/glyphs` (from `pipeline/fetch_glyphs.sh`) and adds saved offline
 Gotchas:
 
 - Depth estimates and zone alerts read the chart sections directly with `ChartSet` (off the main thread for each fix),
-  falling back to `queryRenderedFeatures` if the file can't be read. The route check and tapping a zone still use
-  rendered features, so only work for what is on screen. Layers marked `queried` in `MapLayers` are hidden with
+  falling back to `queryRenderedFeatures` if the file can't be read. Tapping a zone still uses
+  rendered features, so only works for what is on screen. Layers marked `queried` in `MapLayers` are hidden with
   opacity 0, never `visibility: none`.
 - Water without a depth band means *unknown*, not safe. Don't treat a missing depth as deep.
 - MapLibre caches a PMTiles file's header and directories by URL until the app exits. A chart written again at the
@@ -100,8 +103,12 @@ Gotchas:
 - A catch belongs to a trip by its time, not by an id. Trip ids are `trip-<start ms>`, so saving one twice is harmless.
 - Snapshots leave out trips and catches on purpose: loading an old one must not wipe newer trips.
 - `onLocationChanged` also runs with the screen off: no `queryRenderedFeatures` or other map work unless `started`.
-- Off screen the map isn't updated and, unless a trip is recording, Android stops the GPS. Coming back, an old position must never pass
+- Off screen the map isn't updated and, unless a trip is recording or the anchor alarm is on, Android stops the GPS. Coming back, an old position must never pass
   for the current one: go through `lastPos()` / `freshFix()`, not `lastFix`.
+- The anchor alarm has to work with the screen off and no fixes coming: it runs from `anchorTick`, not only from fixes, and
+  `TrackService` holds a wake lock for it. Vibration in the background needs the alarm usage, or Android drops it.
+- `configChanges` in the manifest covers rotation, split screen and dark mode. A font, display size or language change
+  still restarts the screen: anything that must survive goes in `Session` or `saveDrafts`.
 - A mark with no `group` key came from an older file: on merge keep the existing group (`groupKnown`).
 - `Tides.kt` phase offsets (K1 -90°, O1 +90° ...) and the EOT20 phase sign (atan2(imag, real)) were settled by comparing
   with UHSLC hourly tide gauge data (Fremantle h175, Esperance h176, Port Hedland h169, Broome h166). Check again against
@@ -124,7 +131,7 @@ manifest, icons from `web/icons/`) for GitHub Pages, where iPhones use it as an 
 Vendored libraries are in `web/vendor`. It reuses the Android app's `chart-style.json`, `hazards.geojson`, `places.geojson`,
 `tides.json`, `bag_limits.json`, `limit_areas.json`, species pictures, `res/drawable` icons and logo. `src/core.js` is pure
 logic (mirrors `Geo.kt`, `Measure.kt`, `Navigator.kt`, `Trips.kt`, `Wind.kt`, `Storage.kt`, `UserData.kt`, `Tides.kt`, `BagLimits.kt`,
-`CatchLimits.kt`, `SharedMark.kt`; keep them in step) and `src/app.js` is the map and start-up. The modules `ui.js` (dialogs, popup menu,
+`CatchLimits.kt`, `SharedMark.kt`, `AnchorWatch.kt`, `RouteCheck.kt`; keep them in step) and `src/app.js` is the map and start-up. The modules `ui.js` (dialogs, popup menu,
 docked panel), `fields.js`, `gps.js` (modes, navigation, trips), `weather.js`, `ais.js` (never stores AIS data either; a browser
 can't set the User-Agent Open Waters asks for), `catches.js`, `marks.js` and `display.js`
 are pasted into `app.js` at `// %%MODULES%%` and share its scope: anything used while the map is being made (like

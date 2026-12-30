@@ -21,4 +21,25 @@ class FixAgeTest {
         assertEquals(10_000L, FixAge.limitMs(gps = true))
         assertEquals(60_000L, FixAge.limitMs(gps = false))
     }
+
+    @Test
+    fun rough() {
+        assertEquals(false, FixAge.rough(gps = true, accuracyM = 8f))
+        assertEquals(false, FixAge.rough(gps = true, accuracyM = null))
+        assertEquals(true, FixAge.rough(gps = true, accuracyM = 2000f))   // "Approximate" location
+        assertEquals(true, FixAge.rough(gps = false, accuracyM = 15f))    // Wi-Fi: may be a router that has moved
+    }
+
+    @Test
+    fun aRoughFixDoesntTakeOverFromGps() {
+        fun network(lastRough: Boolean, lastAcc: Float, ageMs: Long) = FixAge.replaces(true, 900f, lastRough, lastAcc, ageMs)
+        assertEquals(false, network(false, 5f, 1_000))
+        assertEquals(false, network(false, 5f, 15_000))   // used to: the boat jumped
+        assertEquals(true, network(false, 5f, FixAge.KEEP_GPS_MS + 1))
+        assertEquals(true, network(true, 1500f, 1_000))
+        assertEquals(false, network(true, 300f, 1_000))
+        assertEquals(true, network(true, 300f, 11_000))
+        assertEquals(true, FixAge.replaces(false, 90f, false, 5f, 1_000))
+        assertEquals(true, FixAge.replaces(false, 90f, true, 20f, 1_000))
+    }
 }

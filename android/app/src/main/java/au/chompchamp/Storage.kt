@@ -82,6 +82,7 @@ class Store(dir: File) {
     private val marksFile = File(dir, "marks.json")
     private val trackFile = File(dir, "track.json")
     private val groupsFile = File(dir, "mark-groups.json")
+    private val sessionFile = File(dir, "session.json")
 
     init { dir.mkdirs() }
 
@@ -96,6 +97,10 @@ class Store(dir: File) {
 
     fun markGroups(): List<MarkGroup> = readArray(groupsFile).map { MarkGroup.fromJson(it) }
     fun saveMarkGroups(list: List<MarkGroup>) = writeArray(groupsFile, list.map { it.toJson() })
+
+    /** What's under way (see [Session]). Not in backups or snapshots. */
+    fun session(): Session? = runCatching { Session.fromJson(JSONObject(sessionFile.readText())) }.getOrNull()
+    fun saveSession(s: Session) = write(sessionFile, s.toJson().toString())
 
     /** v2: {"v":2,"pts":[lat,lon,t,...],"sog":[kn or -1,...]} (sog may be missing). v1 (old): [lat,lon,...] without times. */
     fun track(): MutableList<TrackPoint> = runCatching {

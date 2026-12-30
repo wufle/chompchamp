@@ -164,14 +164,23 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private var mode = AppMode.CHART
     private var locationActive = false
     private var lastFix: Location? = null
-    /** [lastFix] is too old to be where the boat is now ([checkFix]): the boat is drawn faint and nothing uses the position. */
+    /** [lastFix] is too old to be where the boat is now ([checkFix]). */
     private var fixOld = false
+    /** [lastFix] is too rough to go by ([FixAge.rough]). */
+    private var fixRough = false
+    /** Either way the boat is drawn faint and nothing uses the position. */
+    private val fixBad get() = fixOld || fixRough
     /** Put the boat straight at the next fix, without sliding there from where it was before the app was left. */
     private var snapNext = false
     private var lastNav: NavData? = null
     private var currentZone: String? = null
     private var anchor: LatLon? = null
-    private var lastAnchorBuzz = 0L
+    /** Watches the boat while [anchor] is set. */
+    private var anchorWatch: AnchorWatch? = null
+    private val anchorAlarm by lazy { AnchorAlarm(this) }
+    /** What a tap on the banner does, when it isn't about a zone. */
+    private var bannerTap: (() -> Unit)? = null
+    private var lastSessionSave = 0L
     private var movingWaypoint: Int? = null
     private var barInsets = androidx.core.graphics.Insets.NONE
     private val io = Executors.newSingleThreadExecutor()
@@ -213,12 +222,17 @@ class MainActivity : AppCompatActivity(), LocationListener {
             askingLocation = false
             if (grants.values.any { it }) {
                 map?.style?.let { startLocation(it) }
+                // Asked for precise from the banner, but Android didn't even show the question: only its settings can change it.
+                if (askingPrecise && !hasPreciseLocation() &&
+                    !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) openAppSettings()
             } else {
                 Toast.makeText(this, R.string.location_needed, Toast.LENGTH_LONG).show()
             }
+            askingPrecise = false
             offerChartIfNone()
         }
     private var askingLocation = false
+    private var askingPrecise = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -231,7 +245,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         settings.applyUnits()
         layers = MapLayers(prefs)
         store = Store(File(filesDir, "data"))
-        navigator = Navigator(settings)
+        navigator = Navigator { settings.arrivalRadiusNm }
         track = Track(store.track())
         marks = store.marks()
         groups = MarkGroups(store).also { it.reload(marks) }
@@ -347,6 +361,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                     panel.isOpen -> panel.hide()
                     fields.editing -> setEditing(false)
                     measure != null -> closeMeasure()
+                    // Android 11 and older close the app here, which would end all of these.
+                    recording || anchor != null || navigator.isActive -> moveTaskToBack(true)
                     else -> { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
                 }
             }
@@ -356,13 +372,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         applyAppearance()
         // Tap the alert banner for full zone details (with links to the legal orders).
         zoneBanner.setOnClickListener {
+            bannerTap?.let { it(); return@setOnClickListener }
             lastPos()?.let { showZoneInfo(LatLng(it.lat, it.lon), always = true) }
         }
 
         mapView.getMapAsync { m ->
             map = m
             applyMapUiMargins()
-            m.cameraPosition = CameraPosition.Builder()
+            // After a restart by Android the map is back where it was.
+            if (savedInstanceState == null || m.cameraPosition.zoom < 1) m.cameraPosition = CameraPosition.Builder()
                 .target(LatLng(-32.0, 115.6)) // Perth / Rottnest
                 .zoom(8.0)
                 .build()
@@ -378,8 +396,85 @@ class MainActivity : AppCompatActivity(), LocationListener {
             pendingShared?.let { pendingShared = null; showSharedMark(it) }
         }
 
+        TrackService.onSilence = onSilence
+        val session = store.session()
         setMode(AppMode.CHART)
+        restoreSession(session)
+        savedInstanceState?.let { restoreDrafts(it) }
         handleIncomingIntent(intent)
+    }
+
+    // =========================================================================
+    // Carrying on after Android restarts the screen or closes the app
+    // =========================================================================
+
+    private fun saveSession() {
+        if (!sessionRestored) return
+        lastSessionSave = SystemClock.elapsedRealtime()
+        // Nothing to lose if the phone is full: the rest must go on.
+        runCatching { store.saveSession(Session(System.currentTimeMillis(), mode.key, modeAfterNav.key, navigator.toJson(), anchor)) }
+    }
+
+    /** Every minute while something is under way, so [Session.seen] says when the app was last running. */
+    private fun keepSession() {
+        if ((anchor != null || navigator.isActive) && SystemClock.elapsedRealtime() - lastSessionSave > 60_000) saveSession()
+    }
+
+    /** False until [restoreSession] has read the last one: setting up must not write over it. */
+    private var sessionRestored = false
+
+    private fun restoreSession(s: Session?) {
+        sessionRestored = true
+        anchorAlarm.closed(false)
+        if (s == null) return
+        val now = System.currentTimeMillis()
+        fun modeOf(key: String) = AppMode.entries.firstOrNull { it.key == key } ?: AppMode.CHART
+        if (s.keepNav(now)) runCatching { navigator.restore(s.nav!!) }
+        modeAfterNav = modeOf(s.modeAfterNav).takeIf { it == AppMode.FISH } ?: AppMode.CHART
+        val was = modeOf(s.mode)
+        if (was == AppMode.NAVIGATE && navigator.isActive || was != AppMode.NAVIGATE && s.keepMode(now)) setMode(was)
+        when (s.anchorNow(now)) {
+            Session.Anchor.NONE -> Unit
+            Session.Anchor.CARRY_ON -> { setAnchor(s.anchor); mapView.post { snack("Anchor alarm is still on: ${Units.short(settings.anchorRadiusM)}").show() } }
+            Session.Anchor.ASK -> MaterialAlertDialogBuilder(this)
+                .setTitle("Anchor alarm")
+                .setMessage("The anchor alarm was on when ChompChamp closed, ${FixAge.text(now - s.seen)} ago. Turn it back on, in the same place?")
+                .setPositiveButton("Turn on") { _, _ -> setAnchor(s.anchor) }
+                .setNegativeButton("Leave off", null)
+                .show()
+        }
+        if (navigator.isActive && !s.keepMode(now)) mapView.post {
+            snack("Still navigating to ${navigator.route?.waypoints?.last()?.name?.ifBlank { null } ?: "your route"}")
+                .setAction("Stop") { stopNavigation() }.show()
+        }
+        saveSession()
+    }
+
+    /** Half-done things that only matter if this screen comes back: a catch being typed, a photo or file being fetched. */
+    private fun saveDrafts(out: Bundle) {
+        catchDialogs.draft()?.let { (c, isNew) -> out.putString(DRAFT_CATCH, c.toJson().toString()); out.putBoolean(DRAFT_NEW, isNew) }
+        out.putString(DRAFT_PHOTO_OF, photoTarget)
+        out.putString(DRAFT_CAMERA, cameraFile?.path)
+        pendingExport?.let { (gpx, parts) ->
+            out.putBoolean(DRAFT_GPX, gpx)
+            out.putStringArrayList(DRAFT_PARTS, ArrayList(parts.map { it.name }))
+        }
+        // Can be too big for the bundle.
+        val file = File(cacheDir, "export.txt")
+        pendingText.let { t -> runCatching { if (t == null) file.delete() else { file.writeText(t); out.putBoolean(DRAFT_TEXT, true) } } }
+    }
+
+    private fun restoreDrafts(b: Bundle) {
+        photoTarget = b.getString(DRAFT_PHOTO_OF)
+        cameraFile = b.getString(DRAFT_CAMERA)?.let { File(it) }
+        b.getStringArrayList(DRAFT_PARTS)?.let { names ->
+            pendingExport = b.getBoolean(DRAFT_GPX) to DataPart.entries.filter { it.name in names }.toSet()
+        }
+        if (b.getBoolean(DRAFT_TEXT)) pendingText = runCatching { File(cacheDir, "export.txt").readText() }.getOrNull()
+        val typed = b.getString(DRAFT_CATCH)?.let { runCatching { Catch.fromJson(JSONObject(it)) }.getOrNull() } ?: return
+        val isNew = b.getBoolean(DRAFT_NEW)
+        val c = if (isNew) typed else tripLog.catches.firstOrNull { it.id == typed.id } ?: return
+        mapView.post { if (!isFinishing) catchDialogs.edit(c, isNew, typed) }
     }
 
     // =========================================================================
@@ -419,6 +514,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             AppMode.NAVIGATE -> followBoat()
             AppMode.FISH -> { drift.reset(); followBoat(settings.fishZoom) }
         }
+        saveSession()
         updateBagButton()
         refreshOverlays()
         refreshModePanel()
@@ -774,58 +870,46 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (m.cameraPosition.zoom > MAX_FIT_ZOOM) m.moveCamera(CameraUpdateFactory.zoomTo(MAX_FIT_ZOOM))
     }
 
-    /**
-     * Sample each leg against the chart for land, shallow water and no-fishing zones.
-     * Uses rendered tiles, so we first fit the whole route on screen.
-     */
+    private var routeCheck: Thread? = null
+
+    /** Check the route against the chart itself, off the main thread ([RouteCheck]). The whole route is put on screen too. */
     private fun checkRoute() {
         if (plan.waypoints.size < 2) { Toast.makeText(this, "Add at least two waypoints", Toast.LENGTH_SHORT).show(); return }
         if (charts.isEmpty()) { Toast.makeText(this, R.string.no_chart, Toast.LENGTH_SHORT).show(); return }
+        routeCheck?.interrupt()
         zoomToRoute(plan)
-        snack("Checking route…").setDuration(1500).show()
-        mapView.addOnDidBecomeIdleListener(object : MapView.OnDidBecomeIdleListener {
-            override fun onDidBecomeIdle() {
-                mapView.removeOnDidBecomeIdleListener(this)
-                runRouteCheck()
+        val safety = settings.safetyDepthM
+        val waypoints = plan.duplicate().waypoints
+        val dialog = MaterialAlertDialogBuilder(this).setTitle("Route check").setMessage("Checking route…")
+            .setNegativeButton(android.R.string.cancel) { d, _ -> d.cancel() }.create()
+        dialog.setCanceledOnTouchOutside(false)
+        var percent = 0
+        val job = Thread {
+            val me = Thread.currentThread()
+            val result = runCatching {
+                RouteCheck.check(waypoints, safety, Hazards.list(this), cancelled = { me.isInterrupted }, progress = { p ->
+                    val now = (p * 100).toInt()
+                    if (now != percent) { percent = now; runOnUiThread { if (dialog.isShowing && routeCheck === me) dialog.setMessage("Checking route… $now%") } }
+                }) { charts.at(it.lat, it.lon) }
             }
-        })
+            runOnUiThread {
+                if (routeCheck !== me) return@runOnUiThread
+                routeCheck = null
+                if (isDestroyed || !dialog.isShowing) return@runOnUiThread
+                dialog.dismiss()
+                result.onSuccess { if (it != null) showRouteCheck(it, safety) }
+                    .onFailure { Toast.makeText(this, "Couldn't check the route: ${it.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+        dialog.setOnCancelListener { job.interrupt() }
+        dialog.show()
+        routeCheck = job
+        job.start()
     }
 
-    private fun runRouteCheck() {
-        val m = map ?: return
-        val safety = settings.safetyDepthM
-        val issues = mutableListOf<String>()
-        val landIds = chartLayers("land")
-        val depthIds = chartLayers("depth-fill")
-        val noTakeIds = chartLayers("zones-notake-fill")
-        plan.waypoints.zipWithNext().forEachIndexed { leg, (a, b) ->
-            val pa = m.projection.toScreenLocation(LatLng(a.lat, a.lon))
-            val pb = m.projection.toScreenLocation(LatLng(b.lat, b.lon))
-            val steps = (Math.hypot((pb.x - pa.x).toDouble(), (pb.y - pa.y).toDouble()) / 3).toInt().coerceIn(2, 2000)
-            var land = false
-            var unknown = false
-            var shallowest: Int? = null
-            val zones = linkedSetOf<String>()
-            for (s in 0..steps) {
-                val t = s.toFloat() / steps
-                val p = PointF(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t)
-                val onLand = chartFeatures(p, landIds).isNotEmpty()
-                if (onLand) land = true
-                val d = chartFeatures(p, depthIds).firstOrNull()?.getNumberProperty("dmin")?.toInt()
-                if (d == null) { if (!onLand) unknown = true }
-                else if (shallowest == null || d < shallowest!!) shallowest = d
-                chartFeatures(p, noTakeIds).forEach { f ->
-                    f.getStringProperty("name")?.let { zones.add(it) }
-                }
-            }
-            val label = "Leg ${leg + 1} (${a.name} → ${b.name})"
-            if (land) issues.add("⛔ $label crosses LAND")
-            shallowest?.let { if (it < safety) issues.add("⚠ $label: depth may be under ${Units.depthText(safety)} (shallowest band from ${Units.depthText(it.toDouble())})") }
-            if (unknown) issues.add("⚠ $label: no depth data for part of this leg")
-            zones.forEach { issues.add("ℹ $label passes through no-fishing zone: $it (transit OK, no fishing)") }
-        }
-        val body = (if (issues.isEmpty()) "No land, shallow water (< ${Units.depthText(safety)}) or no-fishing zones found on the route."
-        else issues.joinToString("\n\n")) +
+    private fun showRouteCheck(issues: List<RouteCheck.Issue>, safety: Double) {
+        val body = (if (issues.isEmpty()) "No land, shallow water (< ${Units.depthText(safety)}), charted hazards or no-fishing zones found on the route."
+        else issues.joinToString("\n\n") { "${it.level.sign} ${it.text}" }) +
             "\n\nDepths are survey data around the South West's harbours, a 30 m model over the shelf from Kalbarri to " +
             "Cape Leeuwin and a 250 m model elsewhere, measured from about mean sea level: " +
             "expect less water at low tide. Small reefs, rocks and bars can be missed. Check official charts."
@@ -848,22 +932,21 @@ class MainActivity : AppCompatActivity(), LocationListener {
         freshFix()?.let { onLocationChanged(it) }
     }
 
+    /** Stop following the route, staying in the current mode unless it's Navigate. */
     private fun stopNavigation() {
         navigator.stop()
         lastNav = null
-        setMode(modeAfterNav)
+        if (mode == AppMode.NAVIGATE) setMode(modeAfterNav) else { saveSession(); refreshOverlays(); refreshModePanel() }
     }
 
     /** " It also stops navigating it." when [routeId] is the route being followed, for a confirm message. */
     private fun alsoStopsNav(routeId: String) =
         if (navigator.route?.id == routeId) "\n\nThis also stops navigating it." else ""
 
-    /** Stop following the route [routeId] (cleared or deleted), staying in the current mode unless it's Navigate. */
+    /** Stop following the route [routeId] (cleared or deleted). */
     private fun stopNavigatingRoute(routeId: String): Boolean {
         if (navigator.route?.id != routeId) return false
-        navigator.stop()
-        lastNav = null
-        if (mode == AppMode.NAVIGATE) setMode(modeAfterNav) else { refreshOverlays(); refreshModePanel() }
+        stopNavigation()
         return true
     }
 
@@ -871,6 +954,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     private fun navChanged() {
         lastNav = null
+        saveSession()
         freshFix()?.let { onLocationChanged(it) } ?: run { refreshOverlays(); refreshModePanel() }
     }
 
@@ -1196,16 +1280,74 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun toggleAnchor() {
-        if (anchor != null) {
-            anchor = null
-        } else {
-            anchor = lastPos() ?: run { Toast.makeText(this, "Waiting for GPS fix", Toast.LENGTH_SHORT).show(); return }
+        if (anchor != null) setAnchor(null)
+        else {
+            val fix = freshFix() ?: run { Toast.makeText(this, "Waiting for GPS fix", Toast.LENGTH_SHORT).show(); return }
+            if (!AnchorWatch.canTell(accuracyOf(fix)?.toDouble(), settings.anchorRadiusM)) {
+                Toast.makeText(this, "GPS is only good to ${Units.short(fix.accuracy.toDouble())} just now, too rough for a " +
+                    "${Units.short(settings.anchorRadiusM)} circle. Try again in a moment.", Toast.LENGTH_LONG).show()
+                return
+            }
+            setAnchor(LatLon(fix.latitude, fix.longitude), ask = true)
         }
-        overlays.setAnchor(anchor, settings.anchorRadiusM)
-        refreshModePanel()
         // Above the mode buttons, not over them as a toast would be.
-        snack(if (anchor != null) "Anchor alarm set: ${Units.short(settings.anchorRadiusM)}" else "Anchor alarm off").setDuration(2500).show()
+        snack(when {
+            anchor == null -> "Anchor alarm off"
+            anchorAlarm.muted -> "Anchor alarm set, but your phone's alarm volume is off: it can only vibrate"
+            else -> "Anchor alarm set: ${Units.short(settings.anchorRadiusM)}. It keeps watching with the phone locked."
+        }).setDuration(if (anchor == null) 2500 else 4000).show()
+    }
+
+    private fun setAnchor(p: LatLon?, ask: Boolean = false) {
+        anchor = p
+        anchorWatch = p?.let { AnchorWatch(SystemClock.elapsedRealtime()) }
+        overlays.setAnchor(p, settings.anchorRadiusM)
+        saveSession()
+        updateRecording(ask)
+        refreshModePanel()
+        if (p == null) fields.set(DataField.ANCHOR, "off")
+        ticker.removeCallbacks(anchorTick)
+        anchorTick.run()
+    }
+
+    /** Runs while the anchor alarm is on, also with the screen off: with no fixes coming, nothing else would notice. */
+    private val anchorTick = object : Runnable {
+        override fun run() {
+            checkAnchor()
+            if (anchorWatch == null) return
+            keepSession()
+            ticker.postDelayed(this, ANCHOR_TICK_MS)
+        }
+    }
+
+    /** Start or stop the noise, and show what's wrong. */
+    private fun checkAnchor() {
+        val now = SystemClock.elapsedRealtime()
+        val w = anchorWatch
+        w?.tick(now)
+        if (w != null && w.sounding(now)) {
+            if (w.state == AnchorWatch.State.DRAGGING) anchorAlarm.sound("Anchor dragging", "The boat has left the anchor circle. Tap to open ChompChamp.")
+            else anchorAlarm.sound("Anchor alarm can't see where you are", "GPS is lost, so it can't tell if the anchor is holding. Tap to open ChompChamp.")
+        } else anchorAlarm.stop()
         updateBanner()
+    }
+
+    /** For the alarm notification's button. Also says which screen the service works for: a new one can start before the old one ends. */
+    private val onSilence = { silenceAnchor() }
+
+    private fun silenceAnchor() {
+        anchorWatch?.silence(SystemClock.elapsedRealtime())
+        checkAnchor()
+    }
+
+    private fun anchorMenu() {
+        val quiet = anchorWatch?.sounding(SystemClock.elapsedRealtime()) == false
+        val b = MaterialAlertDialogBuilder(this).setTitle("Anchor alarm")
+            .setMessage(if (quiet) "It's silenced for now." else "Silenced, it sounds again after 10 minutes, or sooner if the boat goes further.")
+            .setNegativeButton("Turn alarm off") { _, _ -> setAnchor(null) }
+        if (quiet) b.setPositiveButton("Close", null)
+        else b.setPositiveButton("Silence") { _, _ -> silenceAnchor() }.setNeutralButton(android.R.string.cancel, null)
+        b.show()
     }
 
     // =========================================================================
@@ -1558,14 +1700,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         snack("Recording ${recTime()} · ${Geo.fmtDist(s.distanceNm)}. To stop, press and hold the red light.").show()
     }
 
-    /** Keep GPS coming with the screen off while recording, if the user wants that. */
+    /** Keep GPS coming with the screen off for the anchor alarm, and while recording if the user wants that. */
     private fun updateRecording(ask: Boolean) {
-        if (!recording || !settings.recordInBackground || !hasLocationPermission()) { TrackService.stop(this); return }
+        val trip = recording && settings.recordInBackground
+        if (!trip && anchor == null || !hasLocationPermission()) { TrackService.stop(this); return }
         if (ask && android.os.Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this,
                 Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (started) TrackService.start(this)
+        if (started) TrackService.start(this, trip, anchor != null)
     }
 
     private fun exportText(fileName: String, csv: Boolean, text: String) {
@@ -2696,6 +2839,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** Not just Android's "Approximate" location, which is out by a couple of kilometres. */
+    private fun hasPreciseLocation() = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+
+    private fun askPreciseLocation() {
+        askingPrecise = true
+        requestLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+
+    private fun openAppSettings() {
+        Toast.makeText(this, "Tap Permissions → Location and turn on \"Use precise location\"", Toast.LENGTH_LONG).show()
+        runCatching {
+            startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
     @SuppressLint("MissingPermission")
     private fun startLocation(style: Style) {
         val m = map ?: return
@@ -2720,6 +2879,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         requestUpdates()
         updateRecording(ask = false)
         lastFix?.let { lc.forceLocationUpdate(it) }
+        updateBanner()
         if (mode == AppMode.NAVIGATE || mode == AppMode.FISH) {
             followBoat(if (mode == AppMode.FISH) settings.fishZoom else null)
         }
@@ -2734,7 +2894,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
     private fun addBoatImage(style: Style) {
         val px = (56 * resources.displayMetrics.density * look.boatScale).toInt()
         style.addImage(BOAT_IMAGE, boatIcons.draw(look.boatShape, look.boatColourKey, px,
-            look.boatAlpha * if (fixOld) OLD_FIX_ALPHA else 1f))
+            look.boatAlpha * if (fixBad) OLD_FIX_ALPHA else 1f))
     }
 
     /** Redraw the boat after a change of shape, colour, size or opacity. */
@@ -2753,16 +2913,19 @@ class MainActivity : AppCompatActivity(), LocationListener {
         }
     }
 
-    /** The last fix, unless it's too old to go by. */
-    private fun freshFix() = lastFix?.takeIf { !fixOld }
+    /** The last fix, unless it's too old or too rough to go by. */
+    private fun freshFix() = lastFix?.takeIf { !fixBad }
 
-    /** Where the boat is, or null without a recent fix. */
+    private fun accuracyOf(l: Location) = if (l.hasAccuracy()) l.accuracy else null
+
+    /** Where the boat is, or null without a recent, good fix. */
     private fun lastPos() = freshFix()?.let { LatLon(it.latitude, it.longitude) }
 
     /** Since the fix was taken, by the clock that runs from start-up: the time of day can be changed. */
     private fun ageMs(l: Location) = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000
 
     private val fixCheck = Runnable { checkFix() }
+    private var wasBad = false
 
     /** Is the last fix still good? Runs on each fix and again when it would go old, then every second to count its age. */
     private fun checkFix(redraw: Boolean = false) {
@@ -2770,21 +2933,22 @@ class MainActivity : AppCompatActivity(), LocationListener {
         val f = lastFix ?: return
         val left = FixAge.limitMs(f.provider == LocationManager.GPS_PROVIDER) - ageMs(f)
         val old = left <= 0
-        val changed = old != fixOld
         fixOld = old
+        val changed = fixBad != wasBad
         if (!started) return
+        wasBad = fixBad
         if (changed || redraw) {
             updateBoatIcon()
-            if (old) clearLive()
+            if (fixBad) clearLive()
         }
-        if (old) {
+        if (fixBad) {
             fields.set(DataField.TIME, SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()))
             updateBanner()
         }
-        ticker.postDelayed(fixCheck, if (old) 1000 else left + 50)
+        ticker.postDelayed(fixCheck, if (fixBad) 1000 else left + 50)
     }
 
-    /** The fix went old: take away everything worked out from it, so none of it passes for now. */
+    /** The fix went old, or only a rough one is left: take away everything worked out from it, so none of it passes for now. */
     private fun clearLive() {
         for (f in DataField.entries) if (f !in KEPT_WITHOUT_FIX) fields.set(f, f.placeholder)
         lastNav = null
@@ -2826,25 +2990,30 @@ class MainActivity : AppCompatActivity(), LocationListener {
 
     override fun onLocationChanged(location: Location) {
         if (map == null) return
-        // Prefer GPS; ignore a coarse network fix if a GPS fix arrived recently.
+        // A rough position, from the phone network say, only shows where there's nothing better, and nothing goes by it.
         val prev = lastFix
-        if (prev != null && prev !== location && location.provider == LocationManager.NETWORK_PROVIDER &&
-            prev.provider == LocationManager.GPS_PROVIDER && location.time - prev.time < 10_000) return
+        val rough = FixAge.rough(location.provider == LocationManager.GPS_PROVIDER, accuracyOf(location))
+        if (prev != null && prev !== location &&
+            !FixAge.replaces(rough, accuracyOf(location), fixRough, accuracyOf(prev), ageMs(prev))) return
+        val afterRough = fixRough
         lastFix = location
-        val snap = snapNext || fixOld
+        fixRough = rough
+        val snap = snapNext || fixOld || afterRough
         checkFix()
         // With the screen off there's no map to update, only the trip log, guidance and anchor alarm.
         if (started) {
             moveBoat(location, snap)
-            if (!fixOld) snapNext = false
+            if (!fixBad) snapNext = false
             updateOwnVector()
         }
+        if (rough) { drift.reset(); updateBanner(); return }
 
         val pos = LatLon(location.latitude, location.longitude)
         val sog = if (location.hasSpeed()) location.speed * Geo.KN_PER_MS else null
         val cog = if (location.hasBearing() && location.speed > 0.5f) location.bearing.toDouble() else null
 
-        val added = prev !== location && recordTrack(location, pos, sog)
+        // The anchor alarm keeps fixes coming with the screen off, but the trip only wants them if the user does.
+        val added = prev !== location && (started || settings.recordInBackground) && recordTrack(location, pos, sog)
         // Redraw every few fixes: new points arrive and old ones age out of the time window.
         if (started && (++fixCount % 5 == 0 || (added && settings.trackWindowMin == null && track.points.size % 5 == 0))) {
             overlays.setTrack(visibleTrack())
@@ -2859,18 +3028,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         if (prev != null && location.time - prev.time > DRIFT_GAP_MS) drift.reset()
         drift.add(location.time, pos, settings.driftWindowSec)
 
+        val a = anchor
+        if (a != null && prev !== location) {
+            anchorWatch?.fix(Geo.distanceNm(a, pos) * Geo.M_PER_NM, accuracyOf(location)?.toDouble(), settings.anchorRadiusM,
+                SystemClock.elapsedRealtime())
+            checkAnchor()
+        }
+        keepSession()
+
         // Navigation
         val nav = navigator.update(pos, sog, cog)
         if (nav != null) {
             nav.arrived?.let { name ->
                 buzz()
-                Toast.makeText(this, if (nav.finished) "Arrived: $name" else "Reached $name → ${nav.target.name}",
+                Toast.makeText(this, if (nav.finished) "Arrived: $name" else "${if (nav.wide) "Passed" else "Reached"} $name → ${nav.target.name}",
                     Toast.LENGTH_LONG).show()
             }
             if (nav.finished) {
                 stopNavigation()
             } else {
                 lastNav = nav
+                if (nav.arrived != null) saveSession()
                 if (mode != AppMode.ROUTE) overlays.setRoute(navigator.route, navigator.activeIndex)
                 overlays.setNavLine(pos, nav.target.pos)
             }
@@ -2922,8 +3100,9 @@ class MainActivity : AppCompatActivity(), LocationListener {
         fields.set(DataField.POSITION, "${Geo.formatDdm(loc.latitude, true)}\n${Geo.formatDdm(loc.longitude, false)}")
         fields.set(DataField.TIME, SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()))
         fields.set(DataField.TRIP, Geo.fmtNm(track.tripNm))
-        fields.set(DataField.WIND, wind.forecast?.at(pos.lat, pos.lon, System.currentTimeMillis())?.short() ?: "--")
-        fields.set(DataField.WAVES, wind.forecast?.wavesAt(pos.lat, pos.lon, System.currentTimeMillis())?.short() ?: "--")
+        val old = wind.forecast?.oldText(System.currentTimeMillis())?.let { "\n$it" } ?: ""
+        fields.set(DataField.WIND, wind.forecast?.at(pos.lat, pos.lon, System.currentTimeMillis())?.short()?.plus(old) ?: "--")
+        fields.set(DataField.WAVES, wind.forecast?.wavesAt(pos.lat, pos.lon, System.currentTimeMillis())?.short()?.plus(old) ?: "--")
         fields.set(DataField.TIDE, tideNow(pos)?.let { (h, rising) ->
             "${Units.tide(h)} ${if (rising) "↑" else "↓"}" } ?: "--")
         val trip = track.stats
@@ -3082,7 +3261,8 @@ class MainActivity : AppCompatActivity(), LocationListener {
                 loading -> "$what: getting this area…"
                 t > f.tEnd -> "$what: forecast ran out · go online"
                 wavesOn && f.waves == null -> "Waves: not in this forecast yet · go online"
-                else -> "$what ${if (windTime == null) "now" else windLabel(t)} · $by via Open-Meteo.com"
+                else -> "$what ${if (windTime == null) "now" else windLabel(t)}" +
+                    (f.oldText(System.currentTimeMillis())?.let { ", forecast $it" } ?: "") + " · $by via Open-Meteo.com"
             }
             if (fetch) fetchWindForView()
         }
@@ -3402,7 +3582,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
             val r = chartAt(pos.lat, pos.lon)
             runOnUiThread {
                 lookingUp = false
-                if (isDestroyed || fixOld) return@runOnUiThread
+                if (isDestroyed || fixBad) return@runOnUiThread
                 val here = LatLng(pos.lat, pos.lon)
                 // Kept in metres (marks and catches save it so); shown in the depth unit.
                 if (started) fields.set(DataField.DEPTH, Units.depthBand(r?.let { depthOf(it) } ?: renderedDepthAt(here)))
@@ -3440,18 +3620,28 @@ class MainActivity : AppCompatActivity(), LocationListener {
     }
 
     private fun updateBanner() {
-        val pos = lastPos()
-        val a = anchor
-        val anchorAlert = if (a != null && pos != null) {
-            val dist = Geo.distanceNm(a, pos) * Geo.M_PER_NM
-            if (dist > settings.anchorRadiusM) {
-                val now = System.currentTimeMillis()
-                if (now - lastAnchorBuzz > 5000) { buzz(); lastAnchorBuzz = now }
-                "⚓ ANCHOR DRAGGING\n${Units.short(dist)} from anchor" to look.info
-            } else null
-        } else null
-        val old = lastFix?.takeIf { fixOld }?.let { getString(R.string.old_position_banner, FixAge.text(ageMs(it))) to look.info }
-        val alert = old ?: anchorAlert ?: zoneAlert
+        val w = anchorWatch
+        val hush = if (w?.sounding(SystemClock.elapsedRealtime()) == false) "silenced" else "tap to silence"
+        val anchorAlert = when (w?.state) {
+            AnchorWatch.State.DRAGGING -> getString(R.string.anchor_dragging_banner, Units.short(w.distM ?: 0.0), hush) to look.info
+            AnchorWatch.State.NO_GPS -> getString(R.string.anchor_no_gps_banner,
+                FixAge.text(SystemClock.elapsedRealtime() - w.lastSeen), hush) to look.info
+            else -> null
+        }
+        val f = lastFix
+        val position = when {
+            locationActive && !hasPreciseLocation() && hasLocationPermission() -> getString(R.string.approximate_banner) to look.info
+            f != null && fixRough -> getString(R.string.rough_position_banner,
+                Geo.fmtDist((accuracyOf(f) ?: FixAge.ROUGH_M) / Geo.M_PER_NM)) to look.info
+            f != null && fixOld -> getString(R.string.old_position_banner, FixAge.text(ageMs(f))) to look.info
+            else -> null
+        }
+        bannerTap = when {
+            anchorAlert != null -> ({ anchorMenu() })
+            position != null && !hasPreciseLocation() -> ({ askPreciseLocation() })
+            else -> null
+        }
+        val alert = anchorAlert ?: position ?: zoneAlert
         if (alert == null) {
             zoneBanner.visibility = View.GONE
         } else {
@@ -3520,7 +3710,7 @@ class MainActivity : AppCompatActivity(), LocationListener {
         mapView.onResume()
         if (locationActive) {
             // Asking again stops the GPS for a moment, so not while it's still going (recording a trip).
-            if (lastFix?.let { it.provider == LocationManager.GPS_PROVIDER && ageMs(it) < 5_000 } != true) requestUpdates()
+            if (lastFix?.let { !fixRough && ageMs(it) < 5_000 } != true) requestUpdates()
             useRecentFix()
             updateRecording(ask = false)
         }
@@ -3538,14 +3728,27 @@ class MainActivity : AppCompatActivity(), LocationListener {
         ticker.removeCallbacks(fixCheck)
         updateRecordButton()   // stops the light's animation while off screen
         mapView.onStop()
+        saveSession()
         val pts = ArrayList(track.points)
         io.execute { store.saveTrack(pts) }
     }
     override fun onLowMemory() { super.onLowMemory(); mapView.onLowMemory() }
-    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); mapView.onSaveInstanceState(outState) }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        mapView.onSaveInstanceState(outState)
+        saveDrafts(outState)
+    }
     override fun onDestroy() {
         getSystemService(LocationManager::class.java)?.removeUpdates(this)
-        TrackService.stop(this)
+        routeCheck?.interrupt()
+        ticker.removeCallbacksAndMessages(null)
+        anchorAlarm.stop()
+        // Only a restart: the next screen carries on, and may not be allowed to start the service again.
+        if (TrackService.onSilence === onSilence && !isChangingConfigurations) {
+            TrackService.onSilence = null
+            TrackService.stop(this)
+            if (anchor != null) anchorAlarm.closed(true)
+        }
         ais.close()
         io.shutdown()
         mapView.onDestroy()
@@ -3557,6 +3760,15 @@ class MainActivity : AppCompatActivity(), LocationListener {
         /** How faint the boat is while its position is old. */
         private const val OLD_FIX_ALPHA = 0.4f
         private const val DRIFT_GAP_MS = 60_000L
+        private const val ANCHOR_TICK_MS = 4_000L
+        // Kept in the saved instance state: see saveDrafts.
+        private const val DRAFT_CATCH = "draft_catch"
+        private const val DRAFT_NEW = "draft_new"
+        private const val DRAFT_PHOTO_OF = "draft_photo_of"
+        private const val DRAFT_CAMERA = "draft_camera"
+        private const val DRAFT_GPX = "draft_gpx"
+        private const val DRAFT_PARTS = "draft_parts"
+        private const val DRAFT_TEXT = "draft_text"
         /** Data fields that don't come from where the boat is now. */
         private val KEPT_WITHOUT_FIX = setOf(DataField.TIME, DataField.TRIP, DataField.TRIP_AVG, DataField.TRIP_MAX)
         /** Catches listed in a mark's window before they fold into one row. */

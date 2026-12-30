@@ -8,6 +8,7 @@ import kotlin.math.acos
 import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -64,6 +65,42 @@ object Geo {
         val at = acos((cos(d13) / cos(dxt)).coerceIn(-1.0, 1.0)) * EARTH_NM
         val ahead = cos(rad(bearing(a, p)) - rad(bearing(a, b))) >= 0
         return if (ahead) at else -at
+    }
+
+    /** Metres from [p] to the leg [a]→[b] (flat approximation, fine for a few miles). */
+    fun segDistM(p: LatLon, a: LatLon, b: LatLon): Double {
+        val m = 60 * M_PER_NM
+        val k = cos(rad(p.lat)) * m
+        val ax = (a.lon - p.lon) * k
+        val ay = (a.lat - p.lat) * m
+        val dx = (b.lon - p.lon) * k - ax
+        val dy = (b.lat - p.lat) * m - ay
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 > 0) (-(ax * dx + ay * dy) / len2).coerceIn(0.0, 1.0) else 0.0
+        return hypot(ax + t * dx, ay + t * dy)
+    }
+
+    /**
+     * Has the boat at [p] rounded the turn at [b], on its way from [a] to [c]? The line to cross runs through [b] and halves
+     * the turn, so it doesn't matter how far off it's crossed, or if the corner is cut. In a turn of more than 90° the
+     * legs run back beside each other and that line means little: there it's getting level with [b].
+     */
+    fun roundedTurn(a: LatLon, b: LatLon, c: LatLon, p: LatLon): Boolean {
+        val k = cos(rad(b.lat))
+        fun unit(from: LatLon, to: LatLon): Pair<Double, Double>? {
+            val x = (to.lon - from.lon) * k
+            val y = to.lat - from.lat
+            val len = hypot(x, y)
+            return if (len * 60 < 0.01) null else x / len to y / len
+        }
+        val inward = unit(a, b) ?: return false
+        val out = unit(b, c)
+        val x = (p.lon - b.lon) * k
+        val y = p.lat - b.lat
+        val sharp = out == null || inward.first * out.first + inward.second * out.second < 0
+        val nx = inward.first + if (sharp) 0.0 else out!!.first
+        val ny = inward.second + if (sharp) 0.0 else out!!.second
+        return x * nx + y * ny >= 0
     }
 
     fun destination(from: LatLon, bearingDeg: Double, distNm: Double): LatLon {

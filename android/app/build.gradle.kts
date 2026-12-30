@@ -15,8 +15,8 @@ android {
         applicationId = "au.chompchamp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 73
-        versionName = "0.24.1"
+        versionCode = 74
+        versionName = "0.25.0"
     }
 
     signingConfigs {
@@ -62,4 +62,5 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
     // Plain-Kotlin logic only (Geo), run on the JVM in CI: no device needed.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")   // the real one: the JVM only gets stubs of Android's
 }

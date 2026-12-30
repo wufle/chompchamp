@@ -161,6 +161,25 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.equal(C.wavesText(C.forecastAt(f, 3600000)), 'Swell 1.0 m 12 s from WSW · Sea 0.5 m 4 s from SSW · Combined 1.2 m');
   assert.equal(C.forecastAt(f, 10 * 3600000), null);
 }
+// Anchor watch (AnchorWatchTest.kt has the same cases) and ages
+{
+  let w = new C.AnchorWatch(0);
+  const far = (m, from) => { for (let i = 0; i < 3; i++) w.fix(m, 5, 50, from + i * 1000); };
+  w.fix(80, 5, 50, 1000); w.fix(80, 5, 50, 2000); assert.equal(w.state, 'ok');
+  w.fix(12, 5, 50, 3000); far(60, 4000); assert.equal(w.state, 'dragging'); assert.ok(w.sounding(6000));
+  w.silence(6000); assert.ok(!w.sounding(7000));
+  w.fix(45, 5, 50, 8000); far(60, 9000); assert.ok(!w.sounding(11000));
+  w.fix(86, 5, 50, 12000); assert.ok(w.sounding(12000));
+  w.silence(12000); assert.ok(w.sounding(12000 + C.AnchorWatch.SILENCE_MS));
+  w.tick(900000); assert.equal(w.state, 'dragging');
+  w = new C.AnchorWatch(0);
+  for (let i = 1; i < 62; i++) w.fix(500, 80, 50, i * 1000);   // too rough for the circle
+  w.tick(60000); assert.equal(w.state, 'ok'); w.tick(60001); assert.equal(w.state, 'nogps');
+  w.silence(60001); far(90, 62000); assert.ok(w.sounding(64000));
+  assert.ok(C.AnchorWatch.canTell(25, 20)); assert.ok(!C.AnchorWatch.canTell(31, 20));
+  assert.deepEqual([59999, 60000, 7500000, 172800000].map(C.ageText), ['59 s', '1 min', '2 h 5 min', '2 days']);
+  assert.deepEqual([3, 11.9, 13, 50].map((h) => C.forecastOld(0, h * 3600000)), [null, null, '13 h old', '2 days old']);
+}
 // Navigator: arrival circle, passing abeam, skip and back
 {
   const nav = new C.Navigator();
@@ -179,6 +198,21 @@ const asset = (f) => JSON.parse(fs.readFileSync(new URL(`../android/app/src/main
   assert.ok(d.finished);
   const saved = new C.Navigator(JSON.parse(JSON.stringify(nav)));
   assert.equal(saved.target.name, 'C');
+  // Rounded wide, corners cut, hairpins, and Back to a waypoint already passed (NavigatorTest.kt has the same cases)
+  const go = (...wps) => { const v = new C.Navigator(); v.start({ id: 'r', waypoints: wps.map(([lat, lon], i) => ({ lat, lon, name: 'ABCDEF'[i] })) }, { lat: -31.9, lon: 115.5 }); return (lat, lon) => (lat === undefined ? v : v.update({ lat, lon }, 10, 180, 0.05)); };
+  const line = [[-32, 115.5], [-32.1, 115.5], [-32.2, 115.5]];
+  let at = go(...line); at(-32, 115.5);
+  assert.equal(at(-32.09, 115.52).arrived, null);
+  d = at(-32.101, 115.52); assert.equal(d.arrived, 'B'); assert.equal(d.target.name, 'C'); assert.ok(d.wide);
+  d = at(-32.21, 115.52); assert.equal(d.arrived, null); assert.ok(!d.finished);   // the last one: 1 nm off isn't there
+  assert.ok(at().previous({ lat: -32.11, lon: 115.52 }));
+  assert.equal(at(-32.11, 115.52).target.name, 'B'); assert.equal(at(-32.105, 115.51).target.name, 'B'); assert.equal(at(-32.1, 115.5).target.name, 'C');
+  at = go([-32, 115.5], [-32.1, 115.5], [-32.1, 115.7]); at(-32, 115.5);
+  assert.equal(at(-32.08, 115.51).arrived, null); assert.equal(at(-32.08, 115.55).target.name, 'C');
+  at = go([-32, 115.5], [-32.1, 115.5], [-32, 115.52]); at(-32, 115.5);
+  assert.equal(at(-32.05, 115.51).arrived, null); assert.equal(at(-32.09, 115.515).arrived, null); assert.equal(at(-32.101, 115.515).target.name, 'C');
+  at = go([-32, 115.5], [-32.05, 115.5], [-32.06, 115.5], [-32.2, 115.5]); at(-32, 115.5); at(-32.02, 115.52); at(-32.07, 115.52);
+  assert.equal(at(-32.071, 115.52).target.name, 'D');
   near(C.alongTrackNm({ lat: -32, lon: 115 }, { lat: -33, lon: 115 }, { lat: -32.5, lon: 115.01 }), 30, 0.1);
   const p = C.destination({ lat: -32, lon: 115 }, 90, 1);
   near(C.distanceNm({ lat: -32, lon: 115 }, p), 1, 1e-6); near(C.bearing({ lat: -32, lon: 115 }, p), 90, 0.01);

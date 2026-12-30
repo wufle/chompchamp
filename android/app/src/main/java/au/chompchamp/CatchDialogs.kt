@@ -69,9 +69,16 @@ class CatchDialogs(
             .setNegativeButton("Close", null).show()
     }
 
-    /** New entry, or change [c]. Nothing is stored until Save. */
-    fun edit(c: Catch, isNew: Boolean) {
-        var whenMs = c.time
+    /** Reads what's typed so far in the open [edit] dialog. */
+    private var typed: (() -> Pair<Catch, Boolean>)? = null
+
+    /** The catch being typed right now, and whether it's a new one: to open again if Android restarts the screen. */
+    fun draft(): Pair<Catch, Boolean>? = typed?.invoke()
+
+    /** New entry, or change [c]. Nothing is stored until Save. [draft]: fill it in with this instead (see the function). */
+    fun edit(c: Catch, isNew: Boolean, draft: Catch? = null) {
+        val from = draft ?: c
+        var whenMs = from.time
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(px(22), px(4), px(22), 0)
@@ -96,7 +103,7 @@ class CatchDialogs(
             v.threshold = 1
             v.setAdapter(ArrayAdapter(ctx, android.R.layout.simple_list_item_1, options))
         }
-        val species = field(AutoCompleteTextView(ctx), "Species", c.species, words)
+        val species = field(AutoCompleteTextView(ctx), "Species", from.species, words)
         suggest(species, (used { it.species } + Catch.SPECIES).distinctBy { it.lowercase() })
 
         val sizes = LinearLayout(ctx)
@@ -113,15 +120,15 @@ class CatchDialogs(
             sizes.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             return col
         }
-        val count = field(EditText(ctx), "", "${c.count}", InputType.TYPE_CLASS_NUMBER, captioned("How many"))
-        val length = field(EditText(ctx), "", c.lengthCm?.let { Catch.trim(it) }.orEmpty(), decimal, captioned("Length (cm)"))
-        val weight = field(EditText(ctx), "", c.weightKg?.let { Catch.trim(it, 2) }.orEmpty(), decimal, captioned("Weight (kg)"))
-        val bait = field(AutoCompleteTextView(ctx), "Bait or lure", c.bait, words)
+        val count = field(EditText(ctx), "", "${from.count}", InputType.TYPE_CLASS_NUMBER, captioned("How many"))
+        val length = field(EditText(ctx), "", from.lengthCm?.let { Catch.trim(it) }.orEmpty(), decimal, captioned("Length (cm)"))
+        val weight = field(EditText(ctx), "", from.weightKg?.let { Catch.trim(it, 2) }.orEmpty(), decimal, captioned("Weight (kg)"))
+        val bait = field(AutoCompleteTextView(ctx), "Bait or lure", from.bait, words)
         suggest(bait, used { it.bait })
-        val notes = field(EditText(ctx), "Notes", c.notes, words or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        val notes = field(EditText(ctx), "Notes", from.notes, words or InputType.TYPE_TEXT_FLAG_MULTI_LINE)
         val released = MaterialSwitch(ctx).apply {
             text = "Released"
-            isChecked = c.released
+            isChecked = from.released
             setTextColor(look.onSurface)
         }
         box.addView(released)
@@ -183,8 +190,7 @@ class CatchDialogs(
             setTextColor(look.muted)
         })
         fun number(e: EditText) = e.text.toString().trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
-        fun save(photo: Boolean) {
-            val oldTitle = c.title
+        fun readInto(c: Catch) {
             c.species = species.text.toString().trim().take(60)
             c.count = (count.text.toString().trim().toIntOrNull() ?: 1).coerceIn(1, 999)
             c.lengthCm = number(length)
@@ -193,6 +199,10 @@ class CatchDialogs(
             c.notes = notes.text.toString().trim().take(1000)
             c.released = released.isChecked
             c.time = whenMs
+        }
+        fun save(photo: Boolean) {
+            val oldTitle = c.title
+            readInto(c)
             if (isNew) { host.adding(c); log.catches.add(c) }
             log.saveCatches()
             if (!isNew) host.edited(c, oldTitle)
@@ -206,7 +216,9 @@ class CatchDialogs(
             .setNegativeButton(android.R.string.cancel, null)
         // The spot was taken when the button was pressed: a stray tap outside mustn't lose it.
         if (isNew) b.setNeutralButton("📷 Save & photo", null).setCancelable(false)
-        val dialog = b.show()
+        val reader = { c.copy().also { readInto(it) } to isNew }
+        typed = reader
+        val dialog = b.setOnDismissListener { if (typed === reader) typed = null }.show()
         // Keeping a fish that's protected, closed, out of size or over the bag: say so first, and offer to release it.
         fun attempt(photo: Boolean) {
             val problems = if (released.isChecked) emptyList() else check().problems

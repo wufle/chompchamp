@@ -54,10 +54,14 @@ Four modes, from the button at the top:
   you enter a no-fishing zone. Tap a zone for its rules. Long-press for depth, tide, where the depth came from and how
   good it is, "Navigate here" or "Add mark". **Measure** gives the bearing and distance between two points you drag,
   or from the boat as an EBL and range ring (VRM) that move with it.
-- **Route:** tap to add waypoints. Distance and time, saved routes, and **Check** for land, shallows and no-fishing zones.
-- **Navigate:** BRG, DTW, XTE, VMG, TTG and ETAs; advances at the arrival radius or abeam.
-- **Fish:** drift prediction, anchor alarm, nearest mark. **Mark** logs the catch and spot together (species, size,
-  kept/released, bait, photos), warning before you keep a protected, closed, undersize or over-bag fish.
+- **Route:** tap to add waypoints. Distance and time, saved routes, and **Check** for land, shallows, wrecks,
+  rocks and no-fishing zones.
+- **Navigate:** BRG, DTW, XTE, VMG, TTG and ETAs; moves on to the next waypoint at the arrival radius, or once you've
+  rounded this one, however wide.
+- **Fish:** drift prediction, anchor alarm, nearest mark. The anchor alarm keeps watching with the phone locked (which
+  uses more battery) and sounds like an alarm clock if the boat leaves the circle or GPS is lost for a minute. **Mark**
+  logs the catch and spot together (species, size, kept/released, bait, photos), warning before you keep a protected,
+  closed, undersize or over-bag fish.
 
 | Chart | Route | Long-press |
 |:---:|:---:|:---:|
@@ -192,7 +196,8 @@ title: marine park orders ban fishing park-wide, then allow it back by schedule.
 - Commercial-only closures and whole-park schedules are skipped.
 
 Depth and no-fishing alerts read the chart file, so they work with the boat off screen (and vibrate with the screen
-off while recording). The route check reads the map on screen, zooming out to fit the route first. Isolated rocks
+off while recording or anchored). The route check reads the chart file too, every 10 m along the route. The anchor alarm
+stops if you swipe ChompChamp away from the recent apps (a notification says so). Isolated rocks
 known only from official surveys (AHO ENCs) aren't in any free dataset.
 
 ## Roadmap

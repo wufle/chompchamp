@@ -1,5 +1,6 @@
 package au.chompchamp
 
+import org.json.JSONObject
 import kotlin.math.cos
 
 /** Everything a navigation display needs for one GPS fix. */
@@ -18,18 +19,26 @@ data class NavData(
     /** Name of a waypoint reached on this fix, if any. */
     val arrived: String? = null,
     val finished: Boolean = false,
+    /** [arrived] was passed at a distance, not reached. */
+    val wide: Boolean = false,
 )
 
 /**
- * Follows a route waypoint by waypoint. A waypoint counts as reached when the boat
- * enters the arrival circle, or passes abeam of it while reasonably close.
+ * Follows a route waypoint by waypoint. A waypoint counts as reached when the boat enters the arrival circle or passes
+ * abeam of it while reasonably close. One in the middle of the route is also done with once the boat has rounded it,
+ * however wide: steering back to it would be wrong. Mirrored by `Navigator` in the planner's core.js.
  */
-class Navigator(private val settings: Settings) {
+class Navigator(private val arrivalRadiusNm: () -> Double) {
     var route: Route? = null
         private set
     var activeIndex = 0
         private set
     private var legStart: LatLon? = null
+    /**
+     * The boat has been short of the waypoint since it became the target. Until then being past it means nothing: "Back"
+     * to a waypoint already passed has to stay on it.
+     */
+    private var wasShort = false
 
     val isActive get() = route != null
     val target get() = route?.waypoints?.getOrNull(activeIndex)
@@ -39,9 +48,25 @@ class Navigator(private val settings: Settings) {
         route = r.duplicate()
         activeIndex = 0
         legStart = from
+        wasShort = false
     }
 
     fun stop() { route = null }
+
+    fun toJson(): JSONObject? = route?.let { r ->
+        JSONObject().put("route", r.toJson()).put("index", activeIndex).put("short", wasShort)
+            .apply { legStart?.let { put("lat", it.lat).put("lon", it.lon) } }
+    }
+
+    /** Carry on from [toJson]. */
+    fun restore(o: JSONObject) {
+        val r = Route.fromJson(o.getJSONObject("route"))
+        require(r.waypoints.isNotEmpty())
+        route = r
+        activeIndex = o.optInt("index").coerceIn(0, r.waypoints.lastIndex)
+        wasShort = o.optBoolean("short")
+        legStart = if (o.has("lat") && o.has("lon")) LatLon(o.getDouble("lat"), o.getDouble("lon")) else null
+    }
 
     /** The route being followed was saved under a new id (same waypoints). */
     fun setRouteId(id: String) { route = route?.copy(id = id) }
@@ -51,6 +76,7 @@ class Navigator(private val settings: Settings) {
         if (activeIndex >= r.waypoints.lastIndex) return false
         legStart = r.waypoints[activeIndex].pos
         activeIndex++
+        wasShort = false
         return true
     }
 
@@ -58,6 +84,7 @@ class Navigator(private val settings: Settings) {
         if (route == null || activeIndex == 0) return false
         activeIndex--
         legStart = if (activeIndex > 0) route!!.waypoints[activeIndex - 1].pos else from
+        wasShort = false
         return true
     }
 
@@ -71,7 +98,12 @@ class Navigator(private val settings: Settings) {
         val start = legStart!!
         val legLen = Geo.distanceNm(start, tgt.pos)
         val passedAbeam = legLen > 0.01 && Geo.alongTrackNm(start, tgt.pos, pos) >= legLen
-        if (dtw <= settings.arrivalRadiusNm || (passedAbeam && dtw <= settings.arrivalRadiusNm * 4)) {
+        val next = r.waypoints.getOrNull(activeIndex + 1)
+        val rounded = next != null && Geo.roundedTurn(start, tgt.pos, next.pos, pos)
+        val reached = dtw <= arrivalRadiusNm() || (wasShort && passedAbeam && dtw <= arrivalRadiusNm() * 4)
+        val wide = !reached && wasShort && rounded
+        if (!passedAbeam && !rounded) wasShort = true
+        if (reached || wide) {
             arrived = tgt.name
             if (activeIndex == r.waypoints.lastIndex) {
                 return NavData(tgt, activeIndex, r.waypoints.size, Geo.bearing(pos, tgt.pos), dtw,
@@ -79,6 +111,7 @@ class Navigator(private val settings: Settings) {
             }
             legStart = tgt.pos
             activeIndex++
+            wasShort = true   // it may be past this one too, if the boat cut across several
             tgt = r.waypoints[activeIndex]
             dtw = Geo.distanceNm(pos, tgt.pos)
         }
@@ -94,7 +127,7 @@ class Navigator(private val settings: Settings) {
         val etaDest = if (sogKn != null && sogKn > 0.5) now + (remain / sogKn * 3_600_000).toLong() else null
 
         return NavData(tgt, activeIndex, r.waypoints.size, brg, dtw, xte, vmg, ttg, etaWpt,
-            remain, etaDest, arrived)
+            remain, etaDest, arrived, wide = wide)
     }
 }
 
