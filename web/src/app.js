@@ -64,13 +64,17 @@
   const KNOBS = [['field_scale', 0.6, 2, 1], ['field_alpha', 0, 1, 0.7], ['control_scale', 0.7, 1.6, 1], ['control_alpha', 0.25, 1, 0.85],
     ['ais_scale', 0.5, 2, 1], ['catch_scale', 0.5, 2, 1], ['place_scale', 0.6, 2, 1], ['boat_scale', 0.5, 2.5, 1], ['boat_alpha', 0.3, 1, 1],
     ['measure_scale', 0.6, 2, 1], ['measure_alpha', 0.3, 1, 1]];
-  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', vector_min: 6, scale_bar: true, bag_button: true, rec_button: true, measure_button: true, measure_ring: true };
+  const LOOK_DEFAULTS = { ...Object.fromEntries(KNOBS.map((k) => [k[0], k[3]])), boat_shape: 'arrow', boat_colour: 'natural', ais_colour: 'light_green', trip_colour: 'purple', vector_min: 6, scale_bar: true, bag_button: true, rec_button: true, measure_button: true, measure_ring: true };
   const look = () => ({ ...LOOK_DEFAULTS, ...state.look });
   /** Velocity vector time for your boat and AIS vessels, minutes (Appearance.vectorMin). */
   const vectorMin = () => (C.Vectors.TIMES.includes(look().vector_min) ? look().vector_min : C.Vectors.DEFAULT_MIN);
   /** AIS vessel colours the user can choose from (Display); light green is the default. */
   const AIS_COLOURS = [['light_green', 'Light green', '#9CCC65'], ['teal', 'Teal', '#00796B'], ['light_blue', 'Light blue', '#4FC3F7']];
   const aisColour = () => (AIS_COLOURS.find((c) => c[0] === look().ais_colour) || AIS_COLOURS[0])[2];
+  /** Saved trip line colours the user can choose from (Display); dark purple is the default. */
+  const TRIP_COLOURS = [['purple', 'Dark purple', '#4A148C'], ['blue', 'Blue', '#1E88E5'], ['teal', 'Teal', '#00796B'], ['green', 'Green', '#2E7D32'],
+    ['red', 'Red', '#C62828'], ['black', 'Black', '#101C2B'], ['white', 'White', '#FFFFFF']];
+  const tripColour = () => (TRIP_COLOURS.find((c) => c[0] === look().trip_colour) || TRIP_COLOURS[0])[2];
 
   let saveTimer = 0;
   function save() { clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 250); }
@@ -427,7 +431,7 @@
       // NavOverlays.kt, in the same order.
       { id: 'anchor-fill', type: 'fill', source: 'anchor', paint: { 'fill-color': '#1565c0', 'fill-opacity': 0.12 } },
       { id: 'anchor-line', type: 'line', source: 'anchor', paint: { 'line-color': '#1565c0', 'line-width': 2 } },
-      { id: 'trip-line', type: 'line', source: 'trip', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#1e88e5', 'line-width': 2.5, 'line-opacity': 0.9 } },
+      { id: 'trip-line', type: 'line', source: 'trip', layout: { 'line-cap': 'round' }, paint: { 'line-color': tripColour(), 'line-width': 2.5, 'line-opacity': 0.9 } },
       { id: 'track-line', type: 'line', source: 'track', paint: { 'line-color': '#7b1fa2', 'line-width': 2, 'line-opacity': 0.75 } },
       { id: 'route-line', type: 'line', source: 'route-line', layout: { 'line-cap': 'round' }, paint: { 'line-color': MAGENTA, 'line-width': 3 } },
       { id: 'nav-line', type: 'line', source: 'nav-line', paint: { 'line-color': MAGENTA, 'line-width': 2, 'line-dasharray': [2, 2] } },

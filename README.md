@@ -54,10 +54,14 @@ Four modes, from the button at the top:
   you enter a no-fishing zone. Tap a zone for its rules. Long-press for depth, tide, where the depth came from and how
   good it is, "Navigate here" or "Add mark". **Measure** gives the bearing and distance between two points you drag,
   or from the boat as an EBL and range ring (VRM) that move with it.
-- **Route:** tap to add waypoints. Distance and time, saved routes, and **Check** for land, shallows and no-fishing zones.
-- **Navigate:** BRG, DTW, XTE, VMG, TTG and ETAs; advances at the arrival radius or abeam.
-- **Fish:** drift prediction, anchor alarm, nearest mark. **Mark** logs the catch and spot together (species, size,
-  kept/released, bait, photos), warning before you keep a protected, closed, undersize or over-bag fish.
+- **Route:** tap to add waypoints. Distance and time, saved routes, and **Check** for land, shallows, wrecks,
+  rocks and no-fishing zones.
+- **Navigate:** BRG, DTW, XTE, VMG, TTG and ETAs; moves on to the next waypoint at the arrival radius, or once you've
+  rounded this one, however wide.
+- **Fish:** drift prediction, anchor alarm, nearest mark. The anchor alarm keeps watching with the phone locked (which
+  uses more battery) and sounds like an alarm clock if the boat leaves the circle or GPS is lost for a minute. **Mark**
+  logs the catch and spot together (species, size, kept/released, bait, photos), warning before you keep a protected,
+  closed, undersize or over-bag fish.
 
 | Chart | Route | Long-press |
 |:---:|:---:|:---:|
@@ -75,7 +79,8 @@ Also in the ☰ menu:
   gets it can save it in the app, or see it on the web planner without installing anything. On Android the link opens
   the app if it's installed; some message apps show the web planner first, which has an **Open in the app** button. The link can also be pasted into Search places.
 - **Trips & catches:** tap **Record** (or start a route, or mark a catch). Hold it to stop. Keeps recording with the screen
-  off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV.
+  off. Each trip has its track, speed chart, stats and catches; export as GPX or CSV. Pick the line colour of a trip shown
+  on the map in Display.
 - **Wind, waves & tide:** wind streaks and sea & swell on the map, week charts, and tides worked out on the device
   (EOT20; within ~0.1 m of the Fremantle, Esperance, Port Hedland and Broome gauges). Forecasts download for the area on
   screen and are kept for offline use.
@@ -191,7 +196,8 @@ title: marine park orders ban fishing park-wide, then allow it back by schedule.
 - Commercial-only closures and whole-park schedules are skipped.
 
 Depth and no-fishing alerts read the chart file, so they work with the boat off screen (and vibrate with the screen
-off while recording). The route check reads the map on screen, zooming out to fit the route first. Isolated rocks
+off while recording or anchored). The route check reads the chart file too, every 10 m along the route. The anchor alarm
+stops if you swipe ChompChamp away from the recent apps (a notification says so). Isolated rocks
 known only from official surveys (AHO ENCs) aren't in any free dataset.
 
 ## Roadmap
@@ -230,6 +236,9 @@ branding/    Logo; make_icon.py writes the launcher icons
   `pipeline/scripts/`.
 - **Workflows:** *Build WA chart data* and *Build WA reef relief pack* make artifacts, and only publish a release if
   **publish** is ticked.
+- **Release:** *Release* builds and signs the app and planner, adds the charts and relief pack from the latest release (or
+  from the `charts_run` / `relief_run` build), and only publishes if **publish** is ticked. It needs release notes, a new
+  `versionName` and a higher `versionCode`.
 - **Planner:** `python3 web/build.py`, test with `node web/test.mjs`, publish with `gh workflow run planner.yml -f deploy=true`.
 
 Outside the detailed areas (`REGIONS` in `pipeline/scripts/build_metro.py`) the 250 m grid is smoothed before contouring: it looks better but adds no detail.

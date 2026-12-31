@@ -198,6 +198,10 @@
         const i = await pickOne('AIS vessel colour', AIS_COLOURS.map((c) => c[1]), Math.max(0, AIS_COLOURS.findIndex((c) => c[0] === L.ais_colour)));
         if (i !== null) { state.look.ais_colour = AIS_COLOURS[i][0]; save(); styleAis(); refreshDisplayPanel(); }
       });
+      rows.actionRow('Saved trip colour', (TRIP_COLOURS.find((c) => c[0] === L.trip_colour) || TRIP_COLOURS[0])[1], async () => {
+        const i = await pickOne('Saved trip colour', TRIP_COLOURS.map((c) => c[1]), Math.max(0, TRIP_COLOURS.findIndex((c) => c[0] === L.trip_colour)));
+        if (i !== null) { state.look.trip_colour = TRIP_COLOURS[i][0]; save(); styleTrip(); refreshDisplayPanel(); }
+      });
       // ECDIS vector time: your boat and the AIS vessels show where they'll be this many minutes ahead.
       rows.choiceRow('Vector time (min)', C.Vectors.TIMES.map(String), C.Vectors.TIMES.indexOf(vectorMin()),
         (i) => { state.look.vector_min = C.Vectors.TIMES[i]; save(); drawVectors(); refreshDisplayPanel(); }, (c) => `${c} minutes ahead`);

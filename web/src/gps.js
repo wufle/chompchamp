@@ -1,21 +1,29 @@
   // ---- GPS and the boat: modes, follow, data fields, navigation, drift, trips, anchor and zone alerts -------------------
   // A web page only gets positions while it's open with the screen on: iOS stops them when the phone locks.
-  // The iPhone app supplies them from CoreLocation instead, and can keep recording with the screen off.
+  // The iPhone app supplies them from CoreLocation instead, and can keep recording (if the setting is on) or the anchor
+  // alarm watching with the screen off. It also sounds the anchor alarm itself, so it works with the phone locked.
   const NATIVE_LOC = (window.chompNative && window.chompNative.location) || null;
-  const gps = { watch: null, fix: null, hist: [], sog: null, cog: null, heading: null, follow: false, zone: null, depth: null, busy: false };
+  const NATIVE_ALARM = (window.chompNative && window.chompNative.alarm) || null;
+  const gps = { watch: null, fix: null, hist: [], sog: null, cog: null, heading: null, follow: false, zone: null, depth: null, busy: false,
+    rough: false, polling: false, wasBad: false };
   if (NATIVE_LOC) {
-    NATIVE_LOC.onFix = (f) => onFix({ coords: { latitude: f.lat, longitude: f.lon, accuracy: f.acc, speed: f.speed ?? null, heading: f.course ?? null }, t: f.t });
+    NATIVE_LOC.onFix = (f) => onFix({ coords: { latitude: f.lat, longitude: f.lon, accuracy: f.acc, speed: f.speed ?? null, heading: f.course ?? null } }, f.t);
     NATIVE_LOC.onError = (e) => onGpsError({ code: (e && e.code) || 0 });
+    // The app nudges the page once a second in the background, when its own timers may be paused.
+    NATIVE_LOC.onTick = () => { checkFix(); if (state.anchor || anchorWatch) checkAnchor(); };
   }
   const nav = new C.Navigator(state.nav);
   const drift = new C.DriftTracker();
-  let lastNav = null, modeAfterNav = state.modeAfterNav || 'chart', movingWaypoint = null, lastAnchorBuzz = 0;
+  let lastNav = null, modeAfterNav = state.modeAfterNav || 'chart', movingWaypoint = null, lastAnchorBuzz = 0, anchorWatch = null;
   /** The Measure tool (EBL / VRM) in Chart mode, while it's open (C.Measure). */
   let measure = null;
   const KN = 1.943844;   // knots per m/s
 
-  /** The boat, if we have a recent fix. */
-  const lastPos = () => (gps.fix && Date.now() - gps.fix.t < 120000 ? { lat: gps.fix.lat, lon: gps.fix.lon } : null);
+  // How long a position stays good, and how good it has to be (FixAge.kt). Browsers can go a while without a fix when nothing moves,
+  // so a quiet spell is checked by asking (checkFix) before the position counts as old.
+  const ASK_MS = 20000, OLD_MS = 45000, ROUGH_M = 100, KEEP_GPS_MS = 300000;
+  /** The boat, if we have a recent fix that isn't too rough to go by. */
+  const lastPos = () => (gps.fix && !gps.rough && Date.now() - gps.fix.t < OLD_MS ? { lat: gps.fix.lat, lon: gps.fix.lon } : null);
   const mapCentre = () => { const c = map.getCenter(); return { lat: c.lat, lon: c.lng }; };
   /** Where things happen: the boat, otherwise the middle of the map. */
   function here() { const b = lastPos(); return b ? { p: b, at: 'boat' } : { p: mapCentre(), at: 'centre' }; }
@@ -41,15 +49,15 @@
   function stopGps() {
     if (gps.watch === 'native') NATIVE_LOC.stop();
     else if (gps.watch !== null) navigator.geolocation.clearWatch(gps.watch);
-    Object.assign(gps, { watch: null, fix: null, hist: [], sog: null, cog: null, follow: false, zone: null, depth: null });
+    Object.assign(gps, { watch: null, fix: null, hist: [], sog: null, cog: null, follow: false, zone: null, depth: null, rough: false, wasBad: false });
     state.gps = false; save();
     keepAwake(false); drawBoat(); updateFields(); updateBanner(); styleLocate(); syncBackground();
   }
-  /** The iPhone app keeps GPS running in the background while a trip is recording, if the setting is on. */
+  /** The iPhone app keeps GPS running in the background while a trip is recording (if the setting is on) or the anchor alarm is on. */
   let backgroundOn = false;
   function syncBackground() {
     if (!NATIVE_LOC || !NATIVE_LOC.background) return;
-    const on = !!(state.recording && setting('background') > 0.5 && gps.watch !== null);
+    const on = gps.watch !== null && !!((state.recording && setting('background') > 0.5) || state.anchor);
     if (on === backgroundOn) return;
     backgroundOn = on;
     NATIVE_LOC.background(on);
@@ -85,11 +93,23 @@
     followBoat(state.mode === 'fish' ? setting('fish_zoom') : null);
   };
 
-  function onFix(pos) {
-    const c = pos.coords, t = pos.t || Date.now();
+  function onFix(pos, t = Date.now()) {
+    const c = pos.coords;
     const f = { lat: c.latitude, lon: c.longitude, t, acc: c.accuracy || 0 };
-    const first = !gps.fix;
-    gps.fix = f;
+    const first = !gps.fix, rough = f.acc > ROUGH_M;
+    // A rough position (from the phone network, say) only shows where there's nothing better, and nothing goes by it.
+    if (rough && gps.fix && !gps.rough && t - gps.fix.t < KEEP_GPS_MS) return;
+    const again = gps.fix && gps.fix.t === t;
+    gps.fix = f; gps.rough = rough;
+    if (rough) {
+      Object.assign(gps, { hist: [], sog: null, cog: null });
+      drift.reset(); lastNav = null;
+      if (gps.follow || first) moveToBoat(first ? Math.max(map.getZoom(), gps.followZoom || 12) : map.getZoom(), first ? 800 : 500);
+      if (first) gps.followZoom = null;
+      if (first && !hasChart()) fillWelcome();
+      checkFix(true);
+      return;
+    }
     // Speed and course from the phone if it gives them, otherwise from the last 10–60 s of fixes.
     gps.hist.push(f); while (gps.hist.length && t - gps.hist[0].t > 60000) gps.hist.shift();
     let sog = c.speed !== null && c.speed >= 0 ? c.speed * KN : null;
@@ -109,7 +129,7 @@
     drift.add(t, p, setting('drift_window'));
     const nd = nav.update(p, sog, gps.cog, setting('arrival_nm'));
     if (nd) {
-      if (nd.arrived) { buzz(); snack(nd.finished ? `Arrived: ${nd.arrived}` : `Reached ${nd.arrived} → ${nd.target.name}`); }
+      if (nd.arrived) { buzz(); snack(nd.finished ? `Arrived: ${nd.arrived}` : `${nd.wide ? 'Passed' : 'Reached'} ${nd.arrived} → ${nd.target.name}`); }
       if (nd.finished) stopNavigation();
       else { lastNav = nd; saveNav(); }
     }
@@ -117,10 +137,30 @@
     if (first) gps.followZoom = null;
     if (first && !hasChart()) fillWelcome();   // the chart for where you are
     lookUpHere(p);
-    drawBoat(); drawNav(); updateFields(); updateBanner();
+    if (state.anchor && !again) { watchAnchor().fix(C.distanceNm(state.anchor, p) * 1852, f.acc, setting('anchor_m'), performance.now()); }
+    gps.wasBad = false;
+    drawBoat(); drawNav(); updateFields(); checkAnchor();
     if (state.mode === 'nav' || state.mode === 'fish' || measure) refreshModePanel();
     bagMoved();
   }
+
+  /** Is the position still good? Every second. When it isn't, what was worked out from it goes, and the banner says so (MainActivity.checkFix). */
+  function checkFix(redraw = false) {
+    if (!gps.fix) return;
+    const age = Date.now() - gps.fix.t, bad = !lastPos();
+    if (!NATIVE_LOC && age > ASK_MS && gps.watch !== null && !gps.polling && document.visibilityState === 'visible') {
+      gps.polling = true;
+      navigator.geolocation.getCurrentPosition((p) => { gps.polling = false; if (gps.watch !== null) onFix(p); }, () => { gps.polling = false; },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    }
+    if (bad !== gps.wasBad || redraw) {
+      gps.wasBad = bad;
+      if (bad) { lastNav = null; gps.zone = null; }
+      drawBoat(); drawNav(); updateFields(); refreshModePanel();
+    }
+    if (bad || redraw) updateBanner();
+  }
+  setInterval(() => { checkFix(); if (state.anchor || anchorWatch) checkAnchor(); }, 1000);
 
   // ---- Screen on, buzz and beep -------------------------------------------------------------------------------------------
   let wake = null;
@@ -154,12 +194,13 @@
   function drawBoat() {
     const f = gps.fix;
     setData('boat', f ? [point(f, { rot: gps.heading ?? 0 })] : []);
+    if (map.getLayer('boat')) map.setPaintProperty('boat', 'icon-opacity', lastPos() ? 1 : 0.4);   // faint: not where it is now
     setData('boat-acc', f && f.acc > 15 ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [C.circle(f, Math.min(f.acc, 2000))] } }] : []);
     drawOwnVector();
   }
   /** Your boat's velocity vector from the last fix (C.Vectors): on each fix, and when the zoom changes which marks fit. */
   function drawOwnVector() {
-    const f = gps.fix, v = f && gps.cog !== null && gps.sog !== null ? C.Vectors.of(f, gps.cog, gps.sog, vectorMin(), map.getZoom()) : null;
+    const f = lastPos(), v = f && gps.cog !== null && gps.sog !== null ? C.Vectors.of(f, gps.cog, gps.sog, vectorMin(), map.getZoom()) : null;
     setData('own-vector', v ? [line([v.from, v.to])] : []);
     setData('own-vector-marks', v ? vectorMarks(v, gps.cog, 'vec-own', true) : []);
   }
@@ -264,11 +305,11 @@
 
   // ---- Data fields ------------------------------------------------------------------------------------------------------------
   function updateFields() {
-    const f = gps.fix, p = lastPos(), sog = gps.sog, cog = gps.cog, now = Date.now();
+    const p = lastPos(), sog = p && gps.sog, cog = p && gps.cog, now = Date.now();
     const one = (v) => (v === null || v === undefined ? '--.-' : C.Units.speedOf(v));
     fields.set('sog', one(sog)); fields.set('sog_kmh', sog === null ? '--.-' : (sog * 1.852).toFixed(1));
     fields.set('cog', cog === null ? '---°' : C.fmtBearing(cog));
-    fields.set('pos', f ? `${C.fmtDdm(f.lat, true)}\n${C.fmtDdm(f.lon, false)}` : 'No GPS fix');
+    fields.set('pos', p ? `${C.fmtDdm(p.lat, true)}\n${C.fmtDdm(p.lon, false)}` : 'No GPS fix');
     fields.set('time', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }));
     const s = trackStats();
     fields.set('trip', C.fieldNm(s.distanceNm));
@@ -276,8 +317,9 @@
     fields.set('trip_avg', one(s.avgMovingKn));
     fields.set('trip_max', s.maxKn > 0 ? one(s.maxKn) : '--.-');
     const w = p && windAtNow(p), wv = p && wavesAtNow(p), td = p && tideNow(p);
-    fields.set('wind', w ? C.windShort(w) : '--');
-    fields.set('waves', wv ? C.wavesShort(wv) : '--');
+    const old = p && wind.forecast && C.forecastOld(wind.forecast.fetched), oldLine = old ? `\n${old}` : '';
+    fields.set('wind', w ? C.windShort(w) + oldLine : '--');
+    fields.set('waves', wv ? C.wavesShort(wv) + oldLine : '--');
     fields.set('tide', td ? `${C.Units.tide(td.h)} ${td.rising ? '↑' : '↓'}` : '--');
     const n = lastNav;
     if (n && nav.active) {
@@ -285,15 +327,15 @@
       fields.set('xte', C.fmtXte(n.xte)); fields.set('vmg', one(n.vmg)); fields.set('ttg', n.ttg === null ? '--' : C.fmtDuration(n.ttg));
       fields.set('eta_wpt', n.etaWpt ? C.fmtClock(n.etaWpt) : '--'); fields.set('eta_dest', n.etaDest ? C.fmtClock(n.etaDest) : '--'); fields.set('remain', C.fieldNm(n.remain));
     } else for (const k of ['wpt', 'brg', 'dtw', 'xte', 'vmg', 'ttg', 'eta_wpt', 'eta_dest', 'remain']) fields.set(k, placeholder(k));
-    const d = drift.drift();
+    const d = p && drift.drift();
     fields.set('drift', d ? one(d.kn) : '--.-'); fields.set('drift_dir', d && d.kn >= 0.05 ? C.fmtBearing(d.dir) : '---°');
     const marks = p ? visibleMarks() : [];
     const near = marks.reduce((a, m) => (!a || C.distanceNm(p, m) < C.distanceNm(p, a) ? m : a), null);
     fields.set('mark', near ? `${near.name}\n${C.distanceNm(p, near) * 1852 < 10 ? 'here' : `${C.fmtNm(C.distanceNm(p, near))} ${C.fmtBearing(C.bearing(p, near))}`}` : '--');
-    fields.set('anchor', state.anchor && p ? C.Units.shortValue(C.distanceNm(state.anchor, p) * 1852) : 'off');
+    fields.set('anchor', !state.anchor ? 'off' : p ? C.Units.shortValue(C.distanceNm(state.anchor, p) * 1852) : '--');
     const r = gps.depth;
     // Kept in metres (marks and catches save it so); shown in the depth unit.
-    fields.set('depth', r ? C.Units.depthBand(depthOf(r)) : '--');
+    fields.set('depth', r && p ? C.Units.depthBand(depthOf(r)) : '--');
     fields.set('depth_now', r && p ? depthNow(p, r) : '--');
   }
   setInterval(() => { fields.set('time', new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })); if (state.recording) { updateRecord(); fields.set('trip_time', C.fmtDuration((Date.now() - recStart()) / 3600000)); } }, 1000);
@@ -307,6 +349,7 @@
     let r = null;
     try { r = await reader.at(p); } catch (e) { /* off the chart */ }
     gps.busy = false;
+    if (!lastPos()) return;
     gps.depth = r && r.known ? r : null;
     const z = r && (r.zones.find((x) => x.zone_class === 'notake') || r.zones.find((x) => x.zone_class === 'restricted'));
     const zone = z ? { notake: z.zone_class === 'notake', name: z.name || '' } : null;
@@ -315,22 +358,23 @@
     updateFields(); updateBanner();
   }
 
-  // ---- The alert under the mode button: no fishing, restricted, anchor dragging ----------------------------------------------------
+  // ---- The alert under the mode button: anchor dragging, position not good, no fishing, restricted ------------------------------------
   function updateBanner() {
-    const b = $('banner'), p = lastPos(), a = state.anchor;
+    const b = $('banner'), p = lastPos(), w = state.anchor && anchorWatch, f = gps.fix;
     let alert = null;
-    if (a && p) {
-      const m = C.distanceNm(a, p) * 1852;
-      if (m > setting('anchor_m')) {
-        if (Date.now() - lastAnchorBuzz > 5000) { buzz(); lastAnchorBuzz = Date.now(); }
-        alert = [`⚓ ANCHOR DRAGGING\n${C.Units.short(m)} from anchor`, 'info'];
-      }
-    }
+    const hush = w && w.state !== 'ok' && (w.sounding(performance.now()) ? 'tap to silence' : 'silenced');
+    if (w && w.state === 'dragging') alert = [`⚓ ANCHOR DRAGGING\n${C.Units.short(w.distM)} from anchor · ${hush}`, 'info'];
+    else if (w && w.state === 'nogps') alert = [`⚓ ANCHOR ALARM CAN'T SEE\nNo good GPS for ${C.ageText(performance.now() - w.lastSeen)} · ${hush}`, 'info'];
+    else if (f && gps.rough) alert = [`Waiting for GPS\nRough position only, within about ${C.fmtNm(f.acc / 1852)}`, 'info'];
+    else if (f && !p) alert = [`Waiting for GPS\nPosition is ${C.ageText(Date.now() - f.t)} old`, 'info'];
     if (!alert && gps.zone && p) alert = gps.zone.notake ? [`⚠ NO FISHING ZONE\n${gps.zone.name}`, 'danger'] : [`Restricted area\n${gps.zone.name}`, 'warn'];
     b.hidden = !alert;
     if (alert) { b.textContent = alert[0]; b.className = alert[1]; }
   }
-  $('banner').onclick = () => { const p = lastPos(); if (p) showZones(p, true); };
+  $('banner').onclick = () => {
+    if (state.anchor && anchorWatch && anchorWatch.state !== 'ok') { anchorMenu(); return; }
+    const p = lastPos(); if (p) showZones(p, true);
+  };
 
   // ---- Modes: Chart, Route, Navigate, Fish ------------------------------------------------------------------------------------------
   function setMode(m) {
@@ -388,7 +432,7 @@
         action('stop', 'Stop', 'Stop navigating', async () => { if (await confirmBox(null, 'Stop navigating?', 'Stop')) stopNavigation(); }),
         action('skip_next', 'Next', 'Skip to next waypoint', () => { if (nav.skip()) navChanged(); })];
     } else {
-      const d = drift.drift();
+      const d = lastPos() && drift.drift();
       summary = (d ? (d.kn < 0.05 ? 'Not drifting' : `Drift ${C.Units.speedText(d.kn)} → ${C.fmtBearing(d.dir)}  (line shows ${setting('drift_project')} min)`) : lastPos() ? 'Measuring drift…' : 'Waiting for a GPS fix') +
         (state.anchor ? `\nAnchor alarm ON · ${C.Units.short(setting('anchor_m'))}` : '');
       acts = [action('star', 'Mark', 'Mark a catch here', () => markCatch()),
@@ -422,16 +466,19 @@
     saveNav();
     setMode('nav');
     if (setting('trip_start') > 0.5 && !state.recording) startTrip('Recording this trip');
-    if (gps.fix) onFix({ coords: { latitude: gps.fix.lat, longitude: gps.fix.lon, accuracy: gps.fix.acc, speed: null, heading: null } });
+    if (lastPos()) onFix({ coords: { latitude: gps.fix.lat, longitude: gps.fix.lon, accuracy: gps.fix.acc, speed: null, heading: null } }, gps.fix.t);
   }
-  function stopNavigation() { nav.stop(); lastNav = null; saveNav(); setMode(modeAfterNav); }
-  /** '…This also stops navigating it.' when [id] is the route being followed, for a confirm message. */
-  const alsoStopsNav = (id) => (id && nav.route && nav.route.id === id ? '\n\nThis also stops navigating it.' : '');
-  /** Stop following the route [id] (cleared or deleted), staying in the current mode unless it's Navigate. */
-  function stopNavigatingRoute(id) {
-    if (!id || !nav.route || nav.route.id !== id) return false;
+  /** Stop following the route, staying in the current mode unless it's Navigate. */
+  function stopNavigation() {
     nav.stop(); lastNav = null; saveNav();
     if (state.mode === 'nav') setMode(modeAfterNav); else { drawRoute(); drawNav(); updateFields(); refreshModePanel(); }
+  }
+  /** '…This also stops navigating it.' when [id] is the route being followed, for a confirm message. */
+  const alsoStopsNav = (id) => (id && nav.route && nav.route.id === id ? '\n\nThis also stops navigating it.' : '');
+  /** Stop following the route [id] (cleared or deleted). */
+  function stopNavigatingRoute(id) {
+    if (!id || !nav.route || nav.route.id !== id) return false;
+    stopNavigation();
     return true;
   }
   function navChanged() { lastNav = null; saveNav(); const p = lastPos(); if (p) { lastNav = nav.update(p, gps.sog, gps.cog, setting('arrival_nm')); } drawNav(); updateFields(); refreshModePanel(); }
@@ -439,15 +486,46 @@
   const goTo = (p, name = 'Target') => startNavigation({ name: 'Go to', waypoints: [{ lat: p.lat, lon: p.lon, name: name.slice(0, 24) }] });
 
   // ---- Anchor alarm -------------------------------------------------------------------------------------------------------------------
+  const watchAnchor = () => (anchorWatch = anchorWatch || new C.AnchorWatch(performance.now()));
+  let nativeAlarmReady = false;
+  /** The iPhone app sounds the alarm itself (sound, vibration and a lock-screen notification); browsers beep through buzz(). */
+  function checkAnchor() {
+    if (!state.anchor) { anchorWatch = null; if (NATIVE_ALARM) NATIVE_ALARM.stop(); }
+    else {
+      const w = watchAnchor(), now = performance.now();
+      w.tick(now);
+      if (NATIVE_ALARM) {
+        if (!nativeAlarmReady) { nativeAlarmReady = true; NATIVE_ALARM.prepare(); }
+        if (w.sounding(now)) {
+          if (w.state === 'dragging') NATIVE_ALARM.sound('Anchor dragging', 'The boat has left the anchor circle. Tap to open ChompChamp.');
+          else NATIVE_ALARM.sound("Anchor alarm can't see where you are", "GPS is lost, so it can't tell if the anchor is holding. Tap to open ChompChamp.");
+        } else NATIVE_ALARM.stop();
+      } else if (w.sounding(now) && now - lastAnchorBuzz > 4000) { buzz(); lastAnchorBuzz = now; }
+    }
+    updateBanner();
+  }
+  async function anchorMenu() {
+    const quiet = !anchorWatch.sounding(performance.now());
+    const r = await dialog('Anchor alarm', quiet ? "It's silenced for now." : 'Silenced, it sounds again after 10 minutes, or sooner if the boat goes further.',
+      [...(quiet ? [] : [['Cancel', null, 'neutral']]), ['Turn alarm off', 'off'], quiet ? ['Close', null, 'primary'] : ['Silence', 'quiet', 'primary']]);
+    if (r === 'off' && state.anchor) toggleAnchor();
+    if (r === 'quiet' && anchorWatch) { anchorWatch.silence(performance.now()); checkAnchor(); }
+  }
   function toggleAnchor() {
     if (state.anchor) state.anchor = null;
     else {
       const p = lastPos();
       if (!p) { snack('Waiting for GPS fix'); startGps(); return; }
+      if (!C.AnchorWatch.canTell(gps.fix.acc, setting('anchor_m'))) {
+        snack(`GPS is only good to ${C.Units.short(gps.fix.acc)} just now, too rough for a ${C.Units.short(setting('anchor_m'))} circle. Try again in a moment.`);
+        return;
+      }
       state.anchor = p;
       keepAwake(true);
     }
-    save(); drawNav(); refreshModePanel(); updateBanner(); updateFields();
+    anchorWatch = null;   // starts again from here
+    syncBackground();
+    save(); drawNav(); refreshModePanel(); checkAnchor(); updateFields();
     snack(state.anchor ? `Anchor alarm set: ${C.Units.short(setting('anchor_m'))}` : 'Anchor alarm off');
   }
 

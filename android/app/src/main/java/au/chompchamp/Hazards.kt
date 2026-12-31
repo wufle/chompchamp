@@ -51,6 +51,20 @@ class Hazards(private val ctx: Context) {
         val KINDS = listOf("port", "stbd", "card_n", "card_e", "card_s", "card_w", "danger", "special",
             "safe", "light", "lead", "other", "wreck", "rock", "obstruction")
 
+        /** The rocks, wrecks and other dangers, for the route check. Read once; not on the main thread. */
+        @Synchronized
+        fun list(ctx: Context): List<RouteCheck.Hazard> = dangers ?: run {
+            val a = org.json.JSONObject(ctx.assets.open("hazards.geojson").bufferedReader().use { it.readText() }).getJSONArray("features")
+            (0 until a.length()).mapNotNull { i ->
+                val f = a.getJSONObject(i)
+                val p = f.getJSONObject("properties")
+                val c = f.getJSONObject("geometry").getJSONArray("coordinates")
+                p.optString("kind").takeIf { it in RouteCheck.HAZARD_KINDS }
+                    ?.let { RouteCheck.Hazard(it, p.optString("name"), LatLon(c.getDouble(1), c.getDouble(0))) }
+            }
+        }.also { dangers = it }
+        private var dangers: List<RouteCheck.Hazard>? = null
+
         fun describe(kind: String?) = when (kind) {
             "port" -> "Port lateral mark (keep to port when entering harbour)"
             "stbd" -> "Starboard lateral mark (keep to starboard when entering harbour)"

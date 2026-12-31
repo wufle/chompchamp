@@ -104,7 +104,7 @@
       c.textContent = !f && loading ? `${what}: getting the forecast…` : !f ? `${what}: no forecast yet (needs internet) · tap`
         : loading ? `${what}: getting this area…`
         : t > C.windEnd(f) ? `${what}: forecast ran out · go online` : vOn && !f.waves ? 'Waves: not in this forecast yet · go online'
-          : `${what} ${windTime === null ? 'now' : windLabel(t)} · ${by} via Open-Meteo.com`;
+          : `${what} ${windTime === null ? 'now' : windLabel(t)}${C.forecastOld(f.fetched) ? `, forecast ${C.forecastOld(f.fetched)}` : ''} · ${by} via Open-Meteo.com`;
     }
     updateFields();
     refreshWindPanel();

@@ -25,12 +25,12 @@
   }
 
   /** A saved trip on the map: a line per stretch, a small dot at the start and a bigger one at the end. */
-  let tripEnds = [];
+  let tripEnds = null, tripCursor = null;
   function showTripOnMap(t, points, zoom) {
     state.shownTrip = t ? t.id : null; save();
     const parts = t ? C.splitTrack(points, C.GAP_MS) : [];
     setData('trip', parts.filter((p) => p.length > 1).map((p) => line(p)));
-    tripEnds = parts.length ? [point(parts[0][0], { r: 4, color: '#ffffff' }), point(parts[parts.length - 1][parts[parts.length - 1].length - 1], { r: 5, color: '#1e88e5' })] : [];
+    tripEnds = parts.length ? [parts[0][0], parts[parts.length - 1][parts[parts.length - 1].length - 1]] : null;
     setTripCursor(null);
     drawCatches();
     if (t && zoom && points.length > 1) {
@@ -40,7 +40,15 @@
       map.fitBounds(b, { padding: { top: 80, left: 80, right: 80, bottom: Math.round(innerHeight * 0.45) }, maxZoom: 15, duration: 600 });
     }
   }
-  const setTripCursor = (p) => setData('trip-dots', [...tripEnds, ...(p ? [point(p, { r: 7, color: '#d81b60' })] : [])]);
+  const setTripCursor = (p) => { tripCursor = p; drawTripDots(); };
+  const drawTripDots = () => setData('trip-dots', [
+    ...(tripEnds ? [point(tripEnds[0], { r: 4, color: '#ffffff' }), point(tripEnds[1], { r: 5, color: tripColour() })] : []),
+    ...(tripCursor ? [point(tripCursor, { r: 7, color: '#d81b60' })] : [])]);
+  /** The colour changed in Display. */
+  function styleTrip() {
+    if (map.getLayer('trip-line')) map.setPaintProperty('trip-line', 'line-color', tripColour());
+    drawTripDots();
+  }
 
   /** Anything recent is always shown, so a new catch is never invisible. A catch with a mark is shown by its mark. */
   function drawCatches() {

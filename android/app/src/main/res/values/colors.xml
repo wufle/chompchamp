@@ -24,6 +24,15 @@
     <color name="ais_teal">#00796B</color>
     <color name="ais_light_blue">#4FC3F7</color>
 
+    <!-- Saved trip line colours the user can choose from (Display). Dark purple is the default. -->
+    <color name="trip_purple">#4A148C</color>
+    <color name="trip_blue">#1E88E5</color>
+    <color name="trip_teal">#00796B</color>
+    <color name="trip_green">#2E7D32</color>
+    <color name="trip_red">#C62828</color>
+    <color name="trip_black">#101C2B</color>
+    <color name="trip_white">#FFFFFF</color>
+
     <!-- Wind by speed, green for light through yellow and orange to red for strong, purple for gales: under 5, 5-10,
          10-15, 15-20, 20-25, 25-30, 30-40, over 40 kn. Streaks, forecast chart and legend (map only, not controls). -->
     <color name="wind_0">#1E9E4A</color>

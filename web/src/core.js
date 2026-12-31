@@ -30,6 +30,20 @@ const Core = (() => {
     return Math.hypot(ax + t * dx, ay + t * dy);
   }
 
+  /**
+   * Has the boat at p rounded the turn at b, on its way from a to c? (Geo.roundedTurn) The line to cross runs through b and
+   * halves the turn, so it doesn't matter how far off it's crossed, or if the corner is cut. In a turn of more than 90° the
+   * legs run back beside each other and that line means little: there it's getting level with b.
+   */
+  function roundedTurn(a, b, c, p) {
+    const k = Math.cos(rad(b.lat));
+    const unit = (from, to) => { const x = (to.lon - from.lon) * k, y = to.lat - from.lat, len = Math.hypot(x, y); return len * 60 < 0.01 ? null : [x / len, y / len]; };
+    const inward = unit(a, b), out = unit(b, c);
+    if (!inward) return false;
+    const sharp = !out || inward[0] * out[0] + inward[1] * out[1] < 0;
+    return (p.lon - b.lon) * k * (inward[0] + (sharp ? 0 : out[0])) + (p.lat - b.lat) * (inward[1] + (sharp ? 0 : out[1])) >= 0;
+  }
+
   // ---- Units (mirrors Units.kt): picked under Settings → Units; values stay in kn, nm and m -------------------
   /** [key] is what the setting stores (u_*): never renumber. [per] is how many of the unit to one kn, nm or m. */
   const UNIT_CHOICES = {
@@ -661,7 +675,7 @@ const Core = (() => {
         const m = segDistM(p, a, b);
         if (m <= HAZARD_NEAR_M) {
           const what = { rock: 'rock', wreck: 'wreck', obstruction: 'obstruction', danger: 'isolated danger mark' }[h.properties.kind];
-          issues.push({ level: 'warn', text: `${label}: passes ${uShort(m)} from a ${what}${h.properties.name ? ` (${h.properties.name})` : ''}`, at: p });
+          issues.push({ level: 'warn', text: `${label}: passes ${uShort(m)} from ${/^[aeiou]/.test(what) ? 'an' : 'a'} ${what}${h.properties.name ? ` (${h.properties.name})` : ''}`, at: p });
         }
       }
       for (const [name, p] of zones) issues.push({ level: 'info', text: `${label} passes through no-fishing zone: ${name} (transit OK, no fishing)`, at: p });
@@ -1047,23 +1061,25 @@ const Core = (() => {
    * State is plain data ({ route, index, legStart }) so it can be saved and picked up after a reload.
    */
   class Navigator {
-    constructor(saved = null) { this.route = null; this.index = 0; this.legStart = null; if (saved && saved.route) Object.assign(this, saved); }
+    /** short: the boat has been short of the waypoint since it became the target. Until then being past it means nothing: "Back"
+     *  to a waypoint already passed has to stay on it. */
+    constructor(saved = null) { this.route = null; this.index = 0; this.legStart = null; this.short = false; if (saved && saved.route) Object.assign(this, saved); }
     get active() { return !!this.route; }
     get target() { return this.route ? this.route.waypoints[this.index] || null : null; }
-    toJSON() { return this.route ? { route: this.route, index: this.index, legStart: this.legStart } : null; }
+    toJSON() { return this.route ? { route: this.route, index: this.index, legStart: this.legStart, short: this.short } : null; }
     start(route, from) {
       if (!route.waypoints.length) throw new Error('no waypoints');
-      this.route = JSON.parse(JSON.stringify(route)); this.index = 0; this.legStart = from ? { lat: from.lat, lon: from.lon } : null;
+      this.route = JSON.parse(JSON.stringify(route)); this.index = 0; this.legStart = from ? { lat: from.lat, lon: from.lon } : null; this.short = false;
     }
     stop() { this.route = null; }
     skip() {
       if (!this.route || this.index >= this.route.waypoints.length - 1) return false;
-      const w = this.route.waypoints[this.index]; this.legStart = { lat: w.lat, lon: w.lon }; this.index++;
+      const w = this.route.waypoints[this.index]; this.legStart = { lat: w.lat, lon: w.lon }; this.index++; this.short = false;
       return true;
     }
     previous(from) {
       if (!this.route || this.index === 0) return false;
-      this.index--;
+      this.index--; this.short = false;
       const w = this.route.waypoints[this.index - 1];
       this.legStart = this.index > 0 ? { lat: w.lat, lon: w.lon } : (from ? { lat: from.lat, lon: from.lon } : null);
       return true;
@@ -1077,12 +1093,18 @@ const Core = (() => {
       let arrived = null, tgt = wps[this.index], dtw = distanceNm(pos, tgt);
       const legLen = distanceNm(this.legStart, tgt);
       const passedAbeam = legLen > 0.01 && alongTrackNm(this.legStart, tgt, pos) >= legLen;
-      if (dtw <= arrivalNm || (passedAbeam && dtw <= arrivalNm * 4)) {
+      // One in the middle of the route is also done with once the boat has rounded it, however wide.
+      const rounded = this.index < n - 1 && roundedTurn(this.legStart, tgt, wps[this.index + 1], pos);
+      const reached = dtw <= arrivalNm || (this.short && passedAbeam && dtw <= arrivalNm * 4);
+      const wide = !reached && this.short && rounded;
+      if (!passedAbeam && !rounded) this.short = true;
+      if (reached || wide) {
         arrived = tgt.name;
         if (this.index === n - 1) {
           return { target: tgt, index: this.index, count: n, bearing: bearing(pos, tgt), dtw, xte: 0, vmg: null, ttg: null, etaWpt: null, remain: dtw, etaDest: null, arrived, finished: true };
         }
         this.legStart = { lat: tgt.lat, lon: tgt.lon }; this.index++;
+        this.short = true;   // it may be past this one too, if the boat cut across several
         tgt = wps[this.index]; dtw = distanceNm(pos, tgt);
       }
       const brg = bearing(pos, tgt);
@@ -1091,8 +1113,40 @@ const Core = (() => {
       const ttg = vmg !== null && vmg > 0.3 ? dtw / vmg : null;
       const remain = dtw + routeLengthNm(wps.slice(this.index));
       return { target: tgt, index: this.index, count: n, bearing: brg, dtw, xte, vmg, ttg, etaWpt: ttg !== null ? now + ttg * 3600000 : null,
-        remain, etaDest: sog !== null && sog > 0.5 ? now + (remain / sog) * 3600000 : null, arrived, finished: false };
+        remain, etaDest: sog !== null && sog > 0.5 ? now + (remain / sog) * 3600000 : null, arrived, finished: false, wide };
     }
+  }
+
+  // ---- AnchorWatch.kt: decides when the anchor alarm goes off. Times from a clock that never jumps, in ms ------------------
+  class AnchorWatch {
+    static FIXES_OUTSIDE = 3; static LOST_MS = 60000; static SILENCE_MS = 600000; static GOOD_ENOUGH_M = 30;
+    /** state: 'ok', 'dragging' or 'nogps'. distM: metres from the anchor at the last fix that could tell; lastSeen: when that was. */
+    constructor(now) { Object.assign(this, { state: 'ok', distM: null, lastSeen: now, outside: 0, quietUntil: 0, quietState: 'ok', quietAt: 0 }); }
+    /** A fix that may be further out than the circle is wide can't say whether the boat is in it. */
+    static canTell(accM, radiusM) { return !accM || accM <= Math.max(radiusM, AnchorWatch.GOOD_ENOUGH_M); }
+    fix(distM, accM, radiusM, now) {
+      if (!AnchorWatch.canTell(accM, radiusM)) return;
+      this.lastSeen = now; this.distM = distM;
+      this.outside = distM > radiusM ? this.outside + 1 : 0;
+      if (this.outside >= AnchorWatch.FIXES_OUTSIDE) this.state = 'dragging';   // one stray fix isn't the boat moving
+      else if (!this.outside || this.state === 'nogps') this.state = 'ok';
+      if (this.state === 'dragging' && this.quietState === 'dragging' && distM > this.quietAt + radiusM / 2) this.quietUntil = 0;
+    }
+    /** Call every few seconds: without fixes nothing else notices. */
+    tick(now) { if (this.state === 'ok' && now - this.lastSeen > AnchorWatch.LOST_MS) this.state = 'nogps'; }
+    sounding(now) { return this.state !== 'ok' && !(this.state === this.quietState && now < this.quietUntil); }
+    silence(now) { this.quietUntil = now + AnchorWatch.SILENCE_MS; this.quietState = this.state; this.quietAt = this.distM || 0; }
+  }
+
+  /** "40 s", "12 min", "2 h 5 min", "3 days" (FixAge.text). */
+  function ageText(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000)), min = Math.floor(s / 60), h = Math.floor(min / 60);
+    return s < 60 ? `${s} s` : h < 1 ? `${min} min` : h < 48 ? (min % 60 ? `${h} h ${min % 60} min` : `${h} h`) : `${Math.floor(h / 24)} days`;
+  }
+  /** "13 h old", "3 days old" once a forecast is old enough to say so, else null (WindForecast.oldText). */
+  function forecastOld(fetched, now = Date.now()) {
+    const h = Math.floor((now - fetched) / 3600000);
+    return h < 12 ? null : h < 48 ? `${h} h old` : `${Math.floor(h / 24)} days old`;
   }
 
   /** Drift = net movement over a rolling time window (smoother than SOG/COG). */
@@ -1493,7 +1547,7 @@ const Core = (() => {
   /** The same mark, when it's opened again or by whoever sent it. */
   const sameShared = (s, m) => Math.abs(m.lat - s.lat) < 2e-6 && Math.abs(m.lon - s.lon) < 2e-6 && sharedName(m.name) === s.name;
 
-  return { sharedMarkLink, sharedMarkMessage, parseSharedMark, sameShared, distanceNm, bearing, routeLengthNm, segDistM, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
+  return { sharedMarkLink, sharedMarkMessage, parseSharedMark, sameShared, distanceNm, bearing, routeLengthNm, segDistM, roundedTurn, AnchorWatch, ageText, forecastOld, fmtNm, fmtBearing, fmtDuration, fmtDdm, fmtPos, uuid,
     emptyRoute, cleanRoute, cleanMark, parseBackup, exportBackup, exportGpx, parseGpx, mergeById, mergeMarks,
     GROUP_COLORS, groupName, cleanGroup, findGroup, ensureGroup, tidyGroups, decodeTile, ChartReader, ChartSet, chartSection, chartHasSource, sectionsClash, SECTIONS, sectionFor, depthText, checkRoute, pos,
     fold, placeKind, placeZoom, searchPlaces, parseLatLon, sourceLines,
