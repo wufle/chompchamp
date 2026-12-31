@@ -1,7 +1,17 @@
   // ---- GPS and the boat: modes, follow, data fields, navigation, drift, trips, anchor and zone alerts -------------------
   // A web page only gets positions while it's open with the screen on: iOS stops them when the phone locks.
+  // The iPhone app supplies them from CoreLocation instead, and can keep recording (if the setting is on) or the anchor
+  // alarm watching with the screen off. It also sounds the anchor alarm itself, so it works with the phone locked.
+  const NATIVE_LOC = (window.chompNative && window.chompNative.location) || null;
+  const NATIVE_ALARM = (window.chompNative && window.chompNative.alarm) || null;
   const gps = { watch: null, fix: null, hist: [], sog: null, cog: null, heading: null, follow: false, zone: null, depth: null, busy: false,
     rough: false, polling: false, wasBad: false };
+  if (NATIVE_LOC) {
+    NATIVE_LOC.onFix = (f) => onFix({ coords: { latitude: f.lat, longitude: f.lon, accuracy: f.acc, speed: f.speed ?? null, heading: f.course ?? null } }, f.t);
+    NATIVE_LOC.onError = (e) => onGpsError({ code: (e && e.code) || 0 });
+    // The app nudges the page once a second in the background, when its own timers may be paused.
+    NATIVE_LOC.onTick = () => { checkFix(); if (state.anchor || anchorWatch) checkAnchor(); };
+  }
   const nav = new C.Navigator(state.nav);
   const drift = new C.DriftTracker();
   let lastNav = null, modeAfterNav = state.modeAfterNav || 'chart', movingWaypoint = null, lastAnchorBuzz = 0, anchorWatch = null;
@@ -20,31 +30,45 @@
 
   // ---- Starting the GPS -----------------------------------------------------------------------------------------------
   function startGps() {
-    if (!('geolocation' in navigator)) { dialog('No GPS', 'This browser has no location service.'); return false; }
-    if (!isSecureContext) {
+    if (!NATIVE_LOC && !('geolocation' in navigator)) { dialog('No GPS', 'This browser has no location service.'); return false; }
+    if (!NATIVE_LOC && !isSecureContext) {
       dialog('GPS needs the website', ['Browsers only share your position with pages loaded over https, not with a file opened from disk or the Files app.',
         'Open the planner from its website instead (☰ → About), and on an iPhone tap Share → Add to Home Screen. It then works offline too.']);
       return false;
     }
     if (gps.watch === null) {
-      gps.watch = navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+      if (NATIVE_LOC) { gps.watch = 'native'; NATIVE_LOC.start(); }
+      else gps.watch = navigator.geolocation.watchPosition(onFix, onGpsError, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
       snack('Finding your position…');
     }
     if (!state.gps) { state.gps = true; save(); }
     keepAwake(true);
+    syncBackground();
     return true;
   }
   function stopGps() {
-    if (gps.watch !== null) navigator.geolocation.clearWatch(gps.watch);
+    if (gps.watch === 'native') NATIVE_LOC.stop();
+    else if (gps.watch !== null) navigator.geolocation.clearWatch(gps.watch);
     Object.assign(gps, { watch: null, fix: null, hist: [], sog: null, cog: null, follow: false, zone: null, depth: null, rough: false, wasBad: false });
     state.gps = false; save();
-    keepAwake(false); drawBoat(); updateFields(); updateBanner(); styleLocate();
+    keepAwake(false); drawBoat(); updateFields(); updateBanner(); styleLocate(); syncBackground();
+  }
+  /** The iPhone app keeps GPS running in the background while a trip is recording (if the setting is on) or the anchor alarm is on. */
+  let backgroundOn = false;
+  function syncBackground() {
+    if (!NATIVE_LOC || !NATIVE_LOC.background) return;
+    const on = gps.watch !== null && !!((state.recording && setting('background') > 0.5) || state.anchor);
+    if (on === backgroundOn) return;
+    backgroundOn = on;
+    NATIVE_LOC.background(on);
   }
   function onGpsError(e) {
     if (e.code === 1) {
       stopGps();
-      dialog('Location is off for this page', IOS ? ['Allow it in Settings → Privacy & Security → Location Services → Safari Websites (While Using), then try again.',
-        'If you added the planner to your Home Screen, also check Settings → Apps → Safari → Location.'] : "Allow location for this page in the browser's site settings, then try again.");
+      dialog(NATIVE_LOC ? 'Location is off for ChompChamp' : 'Location is off for this page', NATIVE_LOC
+        ? ['Allow location for ChompChamp in Settings → Privacy & Security → Location Services, then try again.']
+        : IOS ? ['Allow it in Settings → Privacy & Security → Location Services → Safari Websites (While Using), then try again.',
+          'If you added the planner to your Home Screen, also check Settings → Apps → Safari → Location.'] : "Allow location for this page in the browser's site settings, then try again.");
     } else if (!gps.fix) snack(e.code === 3 ? 'Still looking for a GPS fix…' : 'No position yet. Out in the open works best.');
   }
 
@@ -124,7 +148,7 @@
   function checkFix(redraw = false) {
     if (!gps.fix) return;
     const age = Date.now() - gps.fix.t, bad = !lastPos();
-    if (age > ASK_MS && gps.watch !== null && !gps.polling && document.visibilityState === 'visible') {
+    if (!NATIVE_LOC && age > ASK_MS && gps.watch !== null && !gps.polling && document.visibilityState === 'visible') {
       gps.polling = true;
       navigator.geolocation.getCurrentPosition((p) => { gps.polling = false; if (gps.watch !== null) onFix(p); }, () => { gps.polling = false; },
         { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
@@ -463,13 +487,20 @@
 
   // ---- Anchor alarm -------------------------------------------------------------------------------------------------------------------
   const watchAnchor = () => (anchorWatch = anchorWatch || new C.AnchorWatch(performance.now()));
-  /** Make a noise or not, and show what's wrong. Only while the page is open: a browser stops it when the phone locks. */
+  let nativeAlarmReady = false;
+  /** The iPhone app sounds the alarm itself (sound, vibration and a lock-screen notification); browsers beep through buzz(). */
   function checkAnchor() {
-    if (!state.anchor) anchorWatch = null;
+    if (!state.anchor) { anchorWatch = null; if (NATIVE_ALARM) NATIVE_ALARM.stop(); }
     else {
       const w = watchAnchor(), now = performance.now();
       w.tick(now);
-      if (w.sounding(now) && now - lastAnchorBuzz > 4000) { buzz(); lastAnchorBuzz = now; }
+      if (NATIVE_ALARM) {
+        if (!nativeAlarmReady) { nativeAlarmReady = true; NATIVE_ALARM.prepare(); }
+        if (w.sounding(now)) {
+          if (w.state === 'dragging') NATIVE_ALARM.sound('Anchor dragging', 'The boat has left the anchor circle. Tap to open ChompChamp.');
+          else NATIVE_ALARM.sound("Anchor alarm can't see where you are", "GPS is lost, so it can't tell if the anchor is holding. Tap to open ChompChamp.");
+        } else NATIVE_ALARM.stop();
+      } else if (w.sounding(now) && now - lastAnchorBuzz > 4000) { buzz(); lastAnchorBuzz = now; }
     }
     updateBanner();
   }
@@ -493,6 +524,7 @@
       keepAwake(true);
     }
     anchorWatch = null;   // starts again from here
+    syncBackground();
     save(); drawNav(); refreshModePanel(); checkAnchor(); updateFields();
     snack(state.anchor ? `Anchor alarm set: ${C.Units.short(setting('anchor_m'))}` : 'Anchor alarm off');
   }
@@ -558,7 +590,7 @@
     recordingChanged();
     if (quiet) return;
     snack(message || (look().rec_button ? 'Recording a trip. To stop, press and hold the red light.' : 'Recording a trip.') +
-      (IOS ? ' Keep the planner open with the screen on: iOS stops the GPS when the phone locks.' : ''),
+      (IOS && !NATIVE_LOC ? ' Keep the planner open with the screen on: iOS stops the GPS when the phone locks.' : ''),
     ['Undo', () => { state.recording = false; state.track = []; save(); recordingChanged(); }]);
   }
   async function askStopTrip() {
@@ -579,7 +611,7 @@
       state.recording = false; state.track = []; save(); recordingChanged();
     }
   }
-  function recordingChanged() { statsCache = null; updateModeLabel(); drawTrack(); updateFields(); refreshTrips(); }
+  function recordingChanged() { statsCache = null; updateModeLabel(); drawTrack(); updateFields(); refreshTrips(); syncBackground(); }
   /** "● Record" with a grey dot; while recording, a slowly pulsing red light and the time. Press and hold to stop. */
   function updateRecord() {
     const b = $('rec');
@@ -604,7 +636,7 @@
   // ---- After a reload: carry on where things were left ------------------------------------------------------------------------------------
   function resumeGps() {
     if (state.gps || state.recording || nav.active || state.anchor) {
-      if (isSecureContext && 'geolocation' in navigator) { startGps(); if (state.mode === 'nav' || state.mode === 'fish') gps.follow = true; styleLocate(); }
+      if (NATIVE_LOC || (isSecureContext && 'geolocation' in navigator)) { startGps(); if (state.mode === 'nav' || state.mode === 'fish') gps.follow = true; styleLocate(); }
     }
     if (state.mode === 'nav' && !nav.active) state.mode = 'chart';
     finishStaleTrip();

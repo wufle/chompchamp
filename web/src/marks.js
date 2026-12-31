@@ -162,8 +162,10 @@
     const info = [C.fmtPos(s), s.depth ? `Depth (est.): ${depthText(s.depth)}` : '', b ? C.fromBoat(b, s) : ''].filter(Boolean).join('\n');
     const link = C.sharedMarkLink(s), more = [];
     // The app and the Home Screen version each keep their own marks, apart from this browser's.
-    if (web && /Android/.test(navigator.userAgent)) more.push(el('div.alist', {}, el('a.ab', { href: `chompchamp://mark?${link.split('#')[1]}` }, 'Open in the app')));
-    if (web && IOS && !navigator.standalone) more.push(el('p.msg.muted', {}, 'If ChompChamp is on your Home Screen, copy the link, open it there and paste the link in Search places.'),
+    const openInApp = () => el('div.alist', {}, el('a.ab', { href: `chompchamp://mark?${link.split('#')[1]}` }, 'Open in the app'));
+    if (web && /Android/.test(navigator.userAgent)) more.push(openInApp());
+    if (web && IOS && !navigator.standalone) more.push(openInApp(),
+      el('p.msg.muted', {}, 'If ChompChamp is on your Home Screen, copy the link, open it there and paste the link in Search places.'),
       el('div.alist', {}, el('button.ab', { type: 'button', onclick: () => copyText(link, 'Link copied') }, 'Copy link')));
     const a = await dialog(`Shared mark: ${s.name}`, [el('p.msg', {}, info), ...more], [['Close', null], ['Save mark', 'save', 'primary']]);
     if (a === 'save') {

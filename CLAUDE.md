@@ -116,7 +116,14 @@ Gotchas:
 - Wind and wave data from Open-Meteo must show their credit next to them (the label beside the map's "i" while the layer is on).
 - Shared mark links open straight in the app because `https://wufle.github.io/.well-known/assetlinks.json` (its own repo,
   `wufle/wufle.github.io`) lists the signing certificate's fingerprint. Android checks it when the app is installed. A new
-  signing key must be added there too.
+  signing key must be added there too. iOS uses `apple-app-site-association` in the same repo (team `UT985LBA5K`, bundle
+  `au.chompchamp`) with the Associated Domains entitlement in `ChompChamp.entitlements`; `chompchamp://mark?...` (the URL
+  scheme in `Info.plist`) is the fallback. `SharedMark.swift` mirrors `SharedMark.kt` and `core.js`; keep the three in step.
+- The iPhone app is the planner in a WKWebView (`ios/`). The page's anchor alarm logic (`AnchorWatch` in `core.js`/`gps.js`)
+  asks the shell for its sound, vibration and lock-screen notification through `window.chompNative.alarm` (`AnchorAlarm.swift`)
+  and turns background location on through `location.background` while a trip is recording (setting on) or the anchor alarm
+  is set (`LocationService.swift`). `UIBackgroundModes` holds `location` and `audio`. With background updates on, a Swift
+  1-second heartbeat calls `_tick` so `checkFix`/`checkAnchor` keep running if the page's own timers pause with the screen locked.
 - Pref keys (`f.<mode>.*`, `layer_*`, `set_*`), overlay keys and the track format are stored on the
   user's phone. Don't rename them; keep reading old formats.
 
