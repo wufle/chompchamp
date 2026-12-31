@@ -2,7 +2,7 @@ import CoreLocation
 import Foundation
 
 /// CoreLocation bridge for the planner's GPS: continuous fixes while the app is open, and
-/// background updates while a trip is recording with the background setting on.
+/// background updates while a trip is recording (setting on) or the anchor alarm is set.
 final class LocationService: NSObject, CLLocationManagerDelegate {
     /// A fix for the planner: lat, lon, t (ms), acc (m), and speed (m/s) / course (degrees) when known.
     var onFix: (([String: Any]) -> Void)?
@@ -50,7 +50,7 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
         log("location stopped")
     }
 
-    /// Keep GPS updates coming with the screen off, while a trip is recording and the setting is on.
+    /// Keep GPS updates coming with the screen off, while a trip is recording (setting on) or the anchor alarm is set.
     func setBackground(_ on: Bool) {
         backgroundWanted = on
         guard running else { return }

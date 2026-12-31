@@ -56,7 +56,7 @@
         }
       }
       out.push(el('p.small', {}, NATIVE_LOC && NATIVE_LOC.background
-        ? 'With background recording off, the GPS stops when the phone locks or you leave the app.'
+        ? 'The anchor alarm keeps the GPS on with the phone locked while it is set. With background recording off, the GPS otherwise stops when the phone locks or you leave the app.'
         : IOS ? 'iOS stops the GPS when the phone locks or you switch apps, so the track, alarms and navigation only work while the planner is open on screen.'
         : 'The GPS, track and alarms only work while this page is open.'));
       return out;

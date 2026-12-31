@@ -53,9 +53,9 @@
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Keeps recording your trip while the screen is off.</string>
+	<string>Keeps recording your trip and the anchor alarm watching while the screen is off.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Shows your boat on the chart.</string>
+	<string>Shows your boat on the chart and keeps the anchor alarm watching while the screen is off.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -66,6 +66,7 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
+		<string>audio</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>

@@ -29,6 +29,7 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
     private let scheme = PlannerSchemeHandler()
     private let location = LocationService()
     private let charts = ChartStore()
+    private let alarm = AnchorAlarm()
     private lazy var downloads = ChartDownloader(store: charts) { [weak self] asset, received, total in
         DispatchQueue.main.async {
             self?.webView.evaluateJavaScript("window.chompNative && window.chompNative._chartProgress && window.chompNative._chartProgress(\"\(asset)\", \(received), \(total));")
@@ -39,6 +40,7 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
     private var notifyChartsWhenReady = false
     private var pendingShared: String?
     private var lastShared: (hash: String, at: Date)?
+    private var heartbeat: Timer?
 
     override init() {
         let config = WKWebViewConfiguration()
@@ -103,7 +105,18 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
             location.stop()
             reply(nil, nil)
         case "location.background":
-            location.setBackground((body["on"] as? Bool) ?? false)
+            let on = (body["on"] as? Bool) ?? false
+            location.setBackground(on)
+            setHeartbeat(on)
+            reply(nil, nil)
+        case "alarm.prepare":
+            alarm.prepare()
+            reply(nil, nil)
+        case "alarm.sound":
+            alarm.sound(title: body["title"] as? String ?? "Anchor alarm", text: body["text"] as? String ?? "")
+            reply(nil, nil)
+        case "alarm.stop":
+            alarm.stop()
             reply(nil, nil)
         case "charts.list":
             reply(charts.entries().map { $0.dictionary }, nil)
@@ -269,10 +282,26 @@ final class PlannerController: NSObject, WKScriptMessageHandlerWithReply, WKNavi
     private func log(_ text: String) {
         NSLog("ChompChamp: %@", text)
     }
+
+    /// While the app has background location updates on, nudge the page once a second: its own timers may pause with the
+    /// screen locked, and the anchor alarm has to notice when no fixes come.
+    private func setHeartbeat(_ on: Bool) {
+        heartbeat?.invalidate()
+        heartbeat = nil
+        guard on else { return }
+        let t = Timer(timeInterval: 1, target: self, selector: #selector(heartbeatTick), userInfo: nil, repeats: true)
+        RunLoop.main.add(t, forMode: .common)
+        heartbeat = t
+    }
+
+    @objc private func heartbeatTick() {
+        webView.evaluateJavaScript("window.chompNative && window.chompNative._tick && window.chompNative._tick();")
+    }
 }
 
 private enum Scripts {
-    /// The bridge the page sees as `window.chompNative`: location from CoreLocation, charts from the app's files.
+    /// The bridge the page sees as `window.chompNative`: location from CoreLocation, charts from the app's files, the
+    /// anchor alarm's sound and notification.
     static let nativeBridge = #"""
     (() => {
       const send = (body) => window.webkit.messageHandlers.native.postMessage(body);
@@ -283,6 +312,7 @@ private enum Scripts {
         background: (on) => fire({ cmd: 'location.background', on: !!on }),
         onFix: null,
         onError: null,
+        onTick: null,
       };
       const charts = {
         list: () => send({ cmd: 'charts.list' }),
@@ -293,12 +323,19 @@ private enum Scripts {
         onProgress: null,
         onChange: null,
       };
+      const alarm = {
+        prepare: () => fire({ cmd: 'alarm.prepare' }),
+        sound: (title, text) => fire({ cmd: 'alarm.sound', title, text }),
+        stop: () => fire({ cmd: 'alarm.stop' }),
+      };
       window.chompNative = {
         platform: 'ios',
         location,
         charts,
+        alarm,
         _fix: (fix) => { try { location.onFix && location.onFix(fix); } catch (e) {} },
         _error: (code) => { try { location.onError && location.onError({ code }); } catch (e) {} },
+        _tick: () => { try { location.onTick && location.onTick(); } catch (e) {} },
         _chartProgress: (asset, received, total) => { try { charts.onProgress && charts.onProgress(asset, received, total); } catch (e) {} },
         _chartsChanged: () => { try { charts.onChange && charts.onChange(); } catch (e) {} },
       };
